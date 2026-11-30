@@ -7,6 +7,8 @@ address local Hermes never sees:
         -> {name, size, mime, kind, mtime, max_bytes, chunk_bytes}
     GET [/p/<profile>]/_herald/file?path=<abs>&offset=<n>&length=<n>[&mtime=<m>]
         -> {name, size, mime, mtime, offset, b64, eof}     (one piece of the file)
+    GET [/p/<profile>]/_herald/file?path=<abs>&poster=<px>
+        -> {mime, b64}                                    (PDF cover or video frame)
     GET [/p/<profile>]/_herald/file?path=<abs>&w=<px>
         -> {mime, b64, width, height}                      (a picture, shrunk for the screen)
 
@@ -300,6 +302,66 @@ async def _preview_with_hermes(data: bytes, width: int, hermes_python) -> dict |
     return None
 
 
+async def _document_poster(file, st: os.stat_result, head: bytes, width: int):
+    # Read only from the descriptor already checked by the file route.
+    width = max(64, min(width, 640))
+    if head.startswith(b"%PDF-"):
+        cmd = ["pdftoppm", "-q", "-f", "1", "-l", "1", "-scale-to", str(width),
+               "-singlefile", "-jpeg", "-jpegopt", "quality=75"]
+    else:
+        if len(head) >= 12 and head[4:8] == b"ftyp":
+            demuxer = ["-f", "mov", "-enable_drefs", "0"]
+        elif head.startswith(b"\x1a\x45\xdf\xa3"):
+            demuxer = ["-f", "matroska"]
+        elif head.startswith(b"RIFF") and head[8:12] == b"AVI ":
+            demuxer = ["-f", "avi"]
+        else:
+            return _err(415, "preview_unavailable", "No preview for this file.")
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+               *demuxer, "-i", "{input}", "-map", "0:v:0", "-frames:v", "1",
+               "-vf", f"scale={width}:{width}:force_original_aspect_ratio=decrease",
+               "-c:v", "mjpeg", "-q:v", "5", "-f", "image2pipe", "pipe:1"]
+    if st.st_size > MAX_FILE_BYTES:
+        return _err(413, "too_large", "That file is too big to preview.")
+    with tempfile.TemporaryDirectory(prefix="herald-poster-") as directory:
+        source = Path(directory) / "source"
+        output = Path(directory) / "poster.jpg"
+
+        def copy_source():
+            file.seek(0)
+            remaining = st.st_size
+            with source.open("wb") as target:
+                while remaining:
+                    chunk = file.read(min(remaining, CHUNK_DEFAULT))
+                    if not chunk:
+                        break
+                    target.write(chunk)
+                    remaining -= len(chunk)
+            _check_unchanged(file, st)
+
+        await asyncio.to_thread(copy_source)
+        argv = [str(source) if part == "{input}" else part for part in cmd]
+        if cmd[0] == "pdftoppm":
+            argv.append(str(source))
+        try:
+            with output.open("wb") as target:
+                proc = await asyncio.create_subprocess_exec(
+                    *argv, stdin=asyncio.subprocess.DEVNULL, stdout=target,
+                    stderr=asyncio.subprocess.DEVNULL)
+                try:
+                    await asyncio.wait_for(proc.wait(), 15)
+                finally:
+                    if proc.returncode is None:
+                        proc.kill()
+                        await proc.wait()
+            if proc.returncode or not 0 < output.stat().st_size <= 256 * 1024:
+                return _err(415, "preview_unavailable", "No preview for this file.")
+            data = await asyncio.to_thread(output.read_bytes)
+        except (OSError, asyncio.TimeoutError):
+            return _err(503, "preview_unavailable", "No preview on this computer.")
+    return 200, {"mime": "image/jpeg", "b64": base64.b64encode(data).decode("ascii")}
+
+
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  hermes_home: Path, hermes_python=None) -> tuple[int, dict]:
     bare, _, query = (path or "").partition("?")
@@ -322,6 +384,9 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
                 head = await asyncio.to_thread(file.read, 8192)
                 if _PRIVATE_KEY.search(head):
                     raise Refused(403, "path_not_allowed", "Herald can't open that file.")
+                poster = _int(q, "poster")
+                if poster is not None:
+                    return await _document_poster(file, st, head, poster)
                 width = _int(q, "w")
                 if width is not None:
                     if st.st_size > image_preview.MAX_SOURCE_BYTES:

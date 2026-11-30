@@ -9,6 +9,8 @@ import base64
 import io
 import json
 import os
+import shutil
+import subprocess
 import stat
 import sys
 from pathlib import Path
@@ -264,6 +266,28 @@ async def test_image_preview_shrinks_and_strips_metadata(hermes, box):
     im = Image.open(io.BytesIO(base64.b64decode(b["b64"])))
     assert im.format == "WEBP" and im.size == (640, 427)
     assert not im.getexif() and "exif" not in im.info and "icc_profile" not in im.info
+
+
+@pytest.mark.parametrize("kind,tool", [("video", "ffmpeg"), ("pdf", "pdftoppm")])
+async def test_document_poster_is_small_and_does_not_change_original(hermes, box, kind, tool):
+    if not shutil.which(tool):
+        pytest.skip(f"{tool} unavailable")
+    Image = pytest.importorskip("PIL.Image")
+    home, hh, _ = box
+    if kind == "video":
+        source = home / "clip.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "color=blue:s=720x480", "-t", "0.2", "-c:v", "libx264",
+                        "-movflags", "+faststart", str(source)], check=True)
+    else:
+        source = home / "report.pdf"
+        Image.new("RGB", (720, 480), "white").save(source)
+    original = source.read_bytes()
+    status, answer = await call(hermes, hh, q(source, poster=320))
+    assert status == 200 and answer["mime"] == "image/jpeg"
+    with Image.open(io.BytesIO(base64.b64decode(answer["b64"]))) as preview:
+        assert max(preview.size) == 320
+    assert source.read_bytes() == original
 
 
 async def test_preview_refuses_a_text_file_named_png(hermes, box):
