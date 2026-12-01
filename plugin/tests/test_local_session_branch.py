@@ -38,6 +38,10 @@ async def test_owner_and_profile_route(hermes, tmp_path, monkeypatch):
     assert is_local_door(path)
     assert not is_local_door('/_herald/sessions/tg_private/branch')
     assert (await client.screen_request('GET', path, {'Authorization': 'Bearer owner'}, None))[0] == 401
+    import importlib.util
+    if importlib.util.find_spec('persistence_assembly') is None:
+        assert (await client.screen_request('GET', path, {'Authorization': 'Bearer named'}, None))[0] == 501
+        return  # Plugin-only CI has no Hermes installed; the door degrades safely.
     assert (await client.screen_request('GET', path, {'Authorization': 'Bearer named'}, None))[0] == 404
     assert (await client.screen_request('POST', path, {'Authorization': 'Bearer named'}, {'before_message_id': True}))[0] == 422
     assert (await client.screen_request('DELETE', path, {'Authorization': 'Bearer named'}, None))[0] == 405
@@ -60,6 +64,7 @@ async def test_owner_and_profile_route(hermes, tmp_path, monkeypatch):
 
 
 def test_helper_copies_prefix_without_mutating_source(tmp_path):
+    pytest.importorskip('persistence_assembly', reason='Hermes is not installed in plugin-only CI')
     from persistence_assembly import open_persistence, profile_scope
     from persistence.conversation.sessions import NewSession
     from persistence.conversation.messages import NewMessage, ReplaceMode
