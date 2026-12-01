@@ -1,0 +1,98 @@
+"""Keyed per-profile persona, skill, toolset and deletion door."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+from pathlib import Path
+
+from .local_screen import _caller_owns, argv_of
+
+_ROUTE = re.compile(r'^(?:/p/(?P<profile>[a-z][a-z0-9-]{0,39}))?/_herald/agent-settings/?$')
+_HELPER = Path(__file__).with_name('agent_settings_helper.py')
+_LOCK = asyncio.Lock()
+
+
+def route(path: str):
+    return _ROUTE.fullmatch((path or '').split('?', 1)[0])
+
+
+def matches(path: str) -> bool:
+    return route(path) is not None
+
+
+async def _invoke(argv: list[str], root: Path, job: dict) -> dict:
+    env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
+    env['HERMES_HOME'] = str(root)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv, str(_HELPER), stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            env=env, cwd=str(root))
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(json.dumps(job).encode()), 120)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            proc.kill()
+            await proc.wait()
+            raise
+        return json.loads(out.decode().strip().splitlines()[-1])
+    except (OSError, ValueError, IndexError, asyncio.TimeoutError):
+        return {'error': 'failed', 'message': 'The agent did not confirm the change.'}
+
+
+async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
+                 hermes_home: Path, hermes_python) -> tuple[int, dict]:
+    match = route(path)
+    if match is None:
+        return 404, {'error': 'not_found'}
+    profile = match.group('profile') or 'default'
+    prefix = f'/p/{profile}' if profile != 'default' else ''
+    if not await _caller_owns(hermes_url.rstrip('/'), prefix, headers):
+        return 401, {'error': 'agent_key_required'}
+    argv = argv_of(hermes_python)
+    if not argv:
+        return 501, {'error': 'unsupported'}
+    root = Path(hermes_home).resolve()
+    home = root if profile == 'default' else root / 'profiles' / profile
+    if (profile != 'default' and (home.is_symlink() or not home.is_dir()
+                                  or home.resolve().parent != root / 'profiles')):
+        return 404, {'error': 'not_found'}
+    if method == 'GET':
+        job = {'op': 'get', 'profile': profile}
+    elif method in ('PATCH', 'DELETE'):
+        if isinstance(body, str):
+            try:
+                body = json.loads(body)
+            except ValueError:
+                body = None
+        if not isinstance(body, dict):
+            return 422, {'error': 'invalid'}
+        if method == 'DELETE':
+            if set(body) != {'confirm', 'acknowledge_unmanaged'} or body['confirm'] != profile or type(body['acknowledge_unmanaged']) is not bool:
+                return 422, {'error': 'invalid', 'message': 'Type the profile name to delete it.'}
+            job = {'op': 'delete', 'profile': profile,
+                   'acknowledge_unmanaged': body['acknowledge_unmanaged']}
+        elif (set(body) == {'name', 'soul'} and isinstance(body['name'], str)
+              and 1 <= len(body['name'].strip()) <= 40
+              and not any(ord(ch) < 32 or ch in '<>' for ch in body['name'])
+              and isinstance(body['soul'], str) and len(body['soul'].encode()) <= 65536):
+            job = {'op': 'persona', 'profile': profile,
+                   'name': body['name'].strip(), 'soul': body['soul']}
+        elif (set(body) == {'kind', 'name', 'enabled'} and body['kind'] in ('skill', 'toolset')
+              and isinstance(body['name'], str) and re.fullmatch(r'[A-Za-z0-9_./:-]{1,100}', body['name'])
+              and type(body['enabled']) is bool):
+            job = {'op': body['kind'], 'profile': profile,
+                   'name': body['name'], 'enabled': body['enabled']}
+        else:
+            return 422, {'error': 'invalid', 'message': 'Check the agent setting.'}
+    else:
+        return 405, {'error': 'method_not_allowed'}
+    if method == 'GET':
+        result = await _invoke(argv, root, job)
+    else:
+        async with _LOCK:
+            result = await _invoke(argv, root, job)
+    if result.get('error'):
+        return {'unsupported': 501, 'invalid': 422, 'unmanaged': 409}.get(result['error'], 502), result
+    return 200, result

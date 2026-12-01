@@ -83,6 +83,12 @@ def create(data: dict) -> dict:
         os.replace(temp, env)
     finally:
         temp.unlink(missing_ok=True)
+    # Mark only profiles this Bridge actually created. Unmarked profiles need
+    # a second, explicit warning before the phone can delete their data.
+    marker = profile_dir / '.herald-created-profile'
+    fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as out:
+        out.write('Created by Herald Bridge\n')
     return {'name': name, 'key': key, 'warnings': result.warnings}
 
 
