@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import os
 import re
@@ -9,7 +11,10 @@ from pathlib import Path
 
 from .local_screen import _caller_owns, argv_of
 
-_ROUTE = re.compile(r'^(?:/p/(?P<profile>[a-z][a-z0-9-]{0,39}))?/_herald/agent-settings/?$')
+_ROUTE = re.compile(r'^(?:/p/(?P<profile>[a-z][a-z0-9-]{0,39}))?/_herald/agent-settings(?P<avatar>/avatar)?/?$')
+# A phone sends a small square photo (256 px); Hermes itself caps assets at 2 MB.
+_AVATAR_MAX = 512 * 1024
+_AVATAR_MIME = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp'}
 _HELPER = Path(__file__).with_name('agent_settings_helper.py')
 _LOCK = asyncio.Lock()
 
@@ -41,6 +46,29 @@ async def _invoke(argv: list[str], root: Path, job: dict) -> dict:
         return {'error': 'failed', 'message': 'The agent did not confirm the change.'}
 
 
+def _avatar_job(method: str, profile: str, body):
+    """The agent's photo in Hermes' own ``assets/avatar.<ext>`` slot."""
+    if method == 'GET':
+        return {'op': 'avatar_get', 'profile': profile}
+    if method == 'DELETE':
+        return {'op': 'avatar_put', 'profile': profile, 'mime': None, 'data': None}
+    if method != 'PUT':
+        return 405, {'error': 'method_not_allowed'}
+    if (not isinstance(body, dict) or set(body) != {'mime', 'data'}
+            or body['mime'] not in _AVATAR_MIME or not isinstance(body['data'], str)
+            or len(body['data']) > _AVATAR_MAX * 4 // 3 + 4):
+        return 422, {'error': 'invalid', 'message': 'Use a PNG, JPEG or WebP photo under 512 KB.'}
+    try:
+        raw = base64.b64decode(body['data'], validate=True)
+    except (ValueError, binascii.Error):
+        return 422, {'error': 'invalid', 'message': 'The photo could not be read.'}
+    magic = {'png': raw[:8] == b'\x89PNG\r\n\x1a\n', 'jpg': raw[:3] == b'\xff\xd8\xff',
+             'webp': raw[:4] == b'RIFF' and raw[8:12] == b'WEBP'}
+    if not raw or len(raw) > _AVATAR_MAX or not magic[_AVATAR_MIME[body['mime']]]:
+        return 422, {'error': 'invalid', 'message': 'Use a PNG, JPEG or WebP photo under 512 KB.'}
+    return {'op': 'avatar_put', 'profile': profile, 'mime': body['mime'], 'data': body['data']}
+
+
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  hermes_home: Path, hermes_python) -> tuple[int, dict]:
     match = route(path)
@@ -58,14 +86,18 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
     if (profile != 'default' and (home.is_symlink() or not home.is_dir()
                                   or home.resolve().parent != root / 'profiles')):
         return 404, {'error': 'not_found'}
-    if method == 'GET':
+    if isinstance(body, str):
+        try:
+            body = json.loads(body) if body else None
+        except ValueError:
+            body = None
+    if match.group('avatar'):
+        job = _avatar_job(method, profile, body)
+        if isinstance(job, tuple):
+            return job
+    elif method == 'GET':
         job = {'op': 'get', 'profile': profile}
     elif method in ('PATCH', 'DELETE'):
-        if isinstance(body, str):
-            try:
-                body = json.loads(body)
-            except ValueError:
-                body = None
         if not isinstance(body, dict):
             return 422, {'error': 'invalid'}
         if method == 'DELETE':
@@ -79,7 +111,7 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
               and isinstance(body['soul'], str) and len(body['soul'].encode()) <= 65536):
             job = {'op': 'persona', 'profile': profile,
                    'name': body['name'].strip(), 'soul': body['soul']}
-        elif (set(body) == {'kind', 'name', 'enabled'} and body['kind'] in ('skill', 'toolset')
+        elif (set(body) == {'kind', 'name', 'enabled'} and body['kind'] in ('skill', 'toolset', 'mcp')
               and isinstance(body['name'], str) and re.fullmatch(r'[A-Za-z0-9_./:-]{1,100}', body['name'])
               and type(body['enabled']) is bool):
             job = {'op': body['kind'], 'profile': profile,
@@ -88,7 +120,7 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
             return 422, {'error': 'invalid', 'message': 'Check the agent setting.'}
     else:
         return 405, {'error': 'method_not_allowed'}
-    if method == 'GET':
+    if job['op'] in ('get', 'avatar_get'):
         result = await _invoke(argv, root, job)
     else:
         async with _LOCK:

@@ -9,6 +9,61 @@ import tempfile
 from pathlib import Path
 
 MARKER = '.herald-created-profile'
+_AVATAR_EXTS = {'png': 'image/png', 'jpg': 'image/jpeg', 'webp': 'image/webp'}
+
+
+def _mcp_enabled(entry: dict) -> bool:
+    try:
+        from tools.mcp_tool_common import mcp_server_enabled
+        return bool(mcp_server_enabled(entry))
+    except ImportError:  # older Hermes: absent/true = on, a legacy disabled: true = off
+        on = entry.get('enabled', True)
+        on = on not in (False, 'false', 'False', 'no', 'off', 0)
+        return on and entry.get('disabled') not in (True, 'true', 'True', 'yes', 1)
+
+
+def _write_mcp_enabled(entry: dict, on: bool) -> None:
+    try:
+        from tools.mcp_tool_common import write_mcp_server_enabled
+        write_mcp_server_enabled(entry, on)
+    except ImportError:
+        entry['enabled'] = bool(on)
+        entry.pop('disabled', None)
+
+
+def _raw_config(for_write: bool = False) -> dict:
+    """config.yaml as written (``${VAR}`` refs kept), never env-expanded.
+
+    A Hermes without the raw reader may only be READ for names: writing back
+    its expanded config would copy secrets out of .env into config.yaml.
+    """
+    try:
+        from hermes_cli.config import read_user_config_raw
+        cfg = read_user_config_raw()
+    except ImportError:
+        if for_write:
+            raise
+        from hermes_cli.config import load_config
+        cfg = load_config()
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def _mcp_servers(cfg: dict) -> list[dict]:
+    servers = cfg.get('mcp_servers')
+    if not isinstance(servers, dict):
+        return []
+    # Names and on/off only: URLs, commands and headers can hold credentials.
+    return [{'name': str(name), 'label': str(name), 'enabled': _mcp_enabled(entry),
+             'kind': 'remote' if entry.get('url') else 'local'}
+            for name, entry in sorted(servers.items()) if isinstance(entry, dict)][:200]
+
+
+def _avatar_file(home: Path):
+    for ext in _AVATAR_EXTS:
+        path = home / 'assets' / f'avatar.{ext}'
+        if path.is_file() and not path.is_symlink():
+            return path, ext
+    return None, None
 
 
 def _root() -> Path:
@@ -80,7 +135,43 @@ def run(job: dict) -> dict:
                        for s in skills if isinstance(s.get('name'), str)][:1000],
             'toolsets': [{'name': key, 'label': label, 'enabled': key in enabled_tools}
                          for key, label, _ in toolsets],
+            'mcp_servers': _mcp_servers(_raw_config()),
+            'has_avatar': _avatar_file(home)[0] is not None,
         }
+    if op == 'avatar_get':
+        path, ext = _avatar_file(home)
+        if path is None:
+            return {'found': False}
+        if path.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError('The saved photo is too large.')
+        import base64
+        return {'found': True, 'mime': _AVATAR_EXTS[ext],
+                'data': base64.b64encode(path.read_bytes()).decode()}
+    if op == 'avatar_put':
+        assets = home / 'assets'
+        if assets.is_symlink():
+            raise ValueError('The assets folder cannot be a link.')
+        # One canonical file, as Hermes' own profiles.set_asset keeps it.
+        for ext in _AVATAR_EXTS:
+            old = assets / f'avatar.{ext}'
+            if old.is_file() or old.is_symlink():
+                old.unlink()
+        if job.get('data') is None:
+            return {'saved': True, 'has_avatar': False}
+        import base64
+        ext = {v: k for k, v in _AVATAR_EXTS.items()}[job['mime']]
+        assets.mkdir(mode=0o700, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix='.herald-avatar-', dir=assets)
+        try:
+            with os.fdopen(fd, 'wb') as out:
+                out.write(base64.b64decode(job['data'], validate=True))
+                out.flush()
+                os.fsync(out.fileno())
+            os.chmod(name, 0o600)
+            os.replace(name, assets / f'avatar.{ext}')
+        finally:
+            Path(name).unlink(missing_ok=True)
+        return {'saved': True, 'has_avatar': True}
     if op == 'persona':
         name, soul = job['name'], job['soul']
         # Keep the rest of the persona intact; the first heading is the visible name.
@@ -110,6 +201,17 @@ def run(job: dict) -> dict:
             tools = set(_get_platform_tools(cfg, 'api_server')) & names
             (tools.add if enabled else tools.discard)(name)
             _save_platform_tools(cfg, 'api_server', tools)
+        return {'saved': True}
+    if op == 'mcp':
+        from hermes_cli.config import save_config
+        raw = _raw_config(for_write=True)
+        servers = raw.get('mcp_servers')
+        if not isinstance(servers, dict) or not isinstance(servers.get(job['name']), dict):
+            raise ValueError('This MCP server is not set up for this agent.')
+        _write_mcp_enabled(servers[job['name']], job['enabled'])
+        save_config(raw)
+        if _mcp_enabled(_raw_config().get('mcp_servers', {}).get(job['name'], {})) != job['enabled']:
+            return {'error': 'failed', 'message': 'Hermes did not keep this change (the setting may be locked).'}
         return {'saved': True}
     if op == 'delete':
         if profile == 'default':
