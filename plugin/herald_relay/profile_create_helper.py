@@ -20,6 +20,81 @@ def supported() -> bool:
     return bool(config.get('gateway', {}).get('multiplex_profiles', False))
 
 
+def _clone_parts():
+    """Hermes' own clone primitives, or None on a Hermes that lacks them.
+
+    Hermes' ``--clone`` copies the source's ``.env`` verbatim and publishes it,
+    which would serve the new profile with the source's API_SERVER_KEY for a
+    moment. So the Bridge creates a keyless fresh profile and then copies the
+    same files Hermes' clone copies, minus ``.env`` (rebuilt below).
+    """
+    try:
+        from hermes_cli import profiles
+        from hermes_cli.profile_channels import strip_channel_settings
+        from hermes_cli.profile_memory_config import (
+            _load_config_dict, active_memory_provider, clone_memory_provider_config)
+        parts = {
+            'files': [f for f in profiles._CLONE_CONFIG_FILES if f != '.env'],
+            'subfiles': list(profiles._CLONE_SUBDIR_FILES),
+            'clone_file': profiles._clone_file,
+            'strip_multiplex': profiles._strip_multiplex_flag,
+            'copytree': profiles._copytree_keep_junctions,
+            'ignore': profiles._non_exportable_entries,
+            'plugins': profiles._clone_plugins,
+            'memory': lambda src, dst: clone_memory_provider_config(
+                src, dst, active_memory_provider(_load_config_dict(src))),
+            'strip_channels': strip_channel_settings,
+            'profile_dir': profiles.get_profile_dir,
+        }
+    except (ImportError, AttributeError):
+        return None
+    return parts
+
+
+def profile_names() -> list[str]:
+    try:
+        from hermes_cli.profiles import list_profiles
+        names = {getattr(p, 'name', '') for p in list_profiles(lazy_skill_count=True)}
+    except TypeError:
+        from hermes_cli.profiles import list_profiles
+        names = {getattr(p, 'name', '') for p in list_profiles()}
+    except Exception:
+        return []
+    names.add('default')
+    return sorted(n for n in names if isinstance(n, str) and re.fullmatch(r'[a-z][a-z0-9-]{0,39}', n))[:100]
+
+
+def probe() -> dict:
+    if not supported():
+        return {'supported': False}
+    clone = _clone_parts() is not None
+    return {'supported': True, 'clone': clone, 'share_keys': True,
+            'profiles': profile_names() if clone else []}
+
+
+_ENV_KEY = re.compile(r'^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=')
+
+
+def env_lines(base: str, source: str | None, share_keys: bool) -> str:
+    """The new profile's .env text, without any API_SERVER_KEY.
+
+    ``base`` is what the profile already holds (Hermes' comment template);
+    ``source`` is the .env the agent copies keys from (the clone source, else
+    the default profile). With ``share_keys`` off no assignment is kept at all:
+    the agent starts with no provider or tool keys of its own.
+    """
+    def keep(line: str) -> bool:
+        m = _ENV_KEY.match(line)
+        if m is None:
+            return True
+        return share_keys and m.group(1).upper() != 'API_SERVER_KEY'
+    out = [line for line in base.splitlines() if keep(line)]
+    if source is not None and share_keys:
+        out.append('')
+        out.extend(line for line in source.splitlines() if keep(line) and _ENV_KEY.match(line))
+    return '\n'.join(out).rstrip() + '\n'
+
+
 def create(data: dict) -> dict:
     if not supported():
         raise ValueError('This Hermes does not serve named agents on one gateway.')
@@ -37,6 +112,19 @@ def create(data: dict) -> dict:
         raise ValueError('Bridge must use the default Hermes home.')
     if root.name == name and root.parent.name == 'profiles':
         raise ValueError('Use the default profile to create an agent.')
+    clone_from = data.get('clone_from')
+    share_keys = data.get('share_keys', True) is not False
+    parts = None
+    source_dir = None
+    if clone_from is not None:
+        parts = _clone_parts()
+        if parts is None:
+            raise ValueError('This Hermes cannot copy another agent.')
+        clone_from = normalize_profile_name(clone_from)
+        source_dir = root if clone_from == 'default' else Path(parts['profile_dir'](clone_from)).resolve()
+        if (not source_dir.is_dir() or (source_dir != root and source_dir.parent != root / 'profiles')
+                or (root / 'profiles' / clone_from).is_symlink()):
+            raise ValueError('The agent to copy does not exist.')
     # No credential mirroring: the default .env may contain API_SERVER_KEY.
     # A copied key could temporarily serve the new profile as its parent.
     instructions = (data.get('instructions') or '').replace('<!-- herald:identity:start -->', '').replace(
@@ -48,32 +136,38 @@ def create(data: dict) -> dict:
     profile_dir = result.path.resolve()
     if profile_dir.parent != root / 'profiles' or profile_dir.is_symlink():
         raise RuntimeError('Profile was created outside the expected home.')
-    from hermes_cli.profiles import _seed_model_config
-    _seed_model_config(profile_dir)
+    if source_dir is not None:
+        _copy_from(parts, source_dir, profile_dir, data['display_name'].strip(), instructions)
+    elif share_keys:
+        # A model block may carry an inline api_key, so "no shared keys" also
+        # means no copied model (Hermes' mirror_credentials=False does the same).
+        from hermes_cli.profiles import _seed_model_config
+        _seed_model_config(profile_dir)
     key = secrets.token_hex(32)
     env = profile_dir / '.env'
     # The profile's fresh .env contains only comments. Fail closed rather than
     # overwrite an unexpected secret (or follow a symlink) during a race.
     if env.is_symlink():
         raise RuntimeError('Profile credentials cannot be written safely.')
-    old = env.read_text(encoding='utf-8')
-    if any(line.lstrip().startswith('API_SERVER_KEY=') for line in old.splitlines()):
+    old = env.read_text(encoding='utf-8') if env.is_file() else ''
+    if any(_ENV_KEY.match(line) and _ENV_KEY.match(line).group(1).upper() == 'API_SERVER_KEY'
+           for line in old.splitlines()):
         raise RuntimeError('Profile credentials already exist.')
-    source = root / '.env'
-    if source.is_file():
+    source = (source_dir or root) / '.env'
+    source_text = None
+    if share_keys and source.is_file() and not source.is_symlink():
         if source.stat().st_size > 1024 * 1024:
-            raise RuntimeError('The default profile credentials are too large to copy safely.')
+            raise RuntimeError('The source credentials are too large to copy safely.')
         # Hermes normally mirrors the default .env for provider/tool keys. Do
         # that WITHOUT ever publishing its API_SERVER_KEY into the new profile;
         # strip messaging channel tokens too, so the agents cannot collide.
         source_text = source.read_text(encoding='utf-8')
-        old += '\n' + '\n'.join(line for line in source_text.splitlines()
-            if not re.match(r'^\s*(?:export\s+)?API_SERVER_KEY\s*=', line, re.I))
+    old = env_lines(old, source_text, share_keys)
     temp = profile_dir / ('.env.herald-' + secrets.token_hex(8))
     fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as out:
-            out.write(old.rstrip() + '\n')
+            out.write(old)
         from hermes_cli.profile_channels import strip_channel_env_file
         strip_channel_env_file(temp)
         with temp.open('a', encoding='utf-8') as out:
@@ -89,14 +183,50 @@ def create(data: dict) -> dict:
     fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     with os.fdopen(fd, 'w', encoding='utf-8') as out:
         out.write('Created by Herald Bridge\n')
-    return {'name': name, 'key': key, 'warnings': result.warnings}
+    return {'name': name, 'key': key, 'warnings': result.warnings,
+            'cloned_from': clone_from, 'shared_keys': share_keys}
+
+
+def _copy_from(parts: dict, source_dir: Path, profile_dir: Path, display_name: str,
+               instructions: str) -> None:
+    """Hermes' ``--clone`` file set, except .env, into an already keyless profile."""
+    import shutil
+    soul = profile_dir / 'SOUL.md'
+    for rel in parts['files']:
+        parts['clone_file'](source_dir, profile_dir, rel)
+    parts['strip_multiplex'](profile_dir / 'config.yaml')
+    skills = source_dir / 'skills'
+    if skills.is_dir() and not skills.is_symlink():
+        # A clone carries the source's skills instead of a fresh bundled set.
+        shutil.rmtree(profile_dir / 'skills', ignore_errors=True)
+        parts['copytree'](skills, profile_dir / 'skills', parts['ignore'], dirs_exist_ok=True)
+    for rel in parts['subfiles']:
+        parts['clone_file'](source_dir, profile_dir, rel)
+    parts['plugins'](source_dir, profile_dir)
+    parts['memory'](source_dir, profile_dir)
+    parts['strip_channels'](profile_dir, include_state=False, source_dir=source_dir)
+    # Keep the copied persona; the visible name is this agent's own.
+    text = soul.read_text(encoding='utf-8') if soul.is_file() and not soul.is_symlink() else ''
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line.startswith('# '):
+            lines[i] = '# ' + display_name + '\n'
+            break
+    else:
+        lines.insert(0, '# ' + display_name + '\n\n')
+    if instructions:
+        lines.append('\n' + instructions + '\n')
+    soul.unlink(missing_ok=True)
+    fd = os.open(soul, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as out:
+        out.write(''.join(lines))
 
 
 if __name__ == '__main__':
     try:
         data = json.load(sys.stdin)
         if data.get('op') == 'probe':
-            print(json.dumps({'supported': supported()}))
+            print(json.dumps(probe()))
         else:
             print(json.dumps(create(data)))
     except (ValueError, FileExistsError, KeyError) as exc:

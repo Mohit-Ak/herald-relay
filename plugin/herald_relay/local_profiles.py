@@ -43,6 +43,27 @@ async def _invoke(argv: list[str], home: Path, data: dict) -> dict:
         return {'error': 'create_failed', 'message': 'Could not create the agent on this computer.'}
 
 
+_REQUIRED = {'name', 'display_name', 'instructions'}
+_OPTIONAL = {'clone_from', 'share_keys'}
+
+
+def valid_body(body) -> bool:
+    if not isinstance(body, dict) or not _REQUIRED <= set(body) <= _REQUIRED | _OPTIONAL:
+        return False
+    name, display, instructions = body.get('name'), body.get('display_name'), body.get('instructions')
+    if (not isinstance(name, str) or not _NAME.fullmatch(name)
+            or not isinstance(display, str) or not 1 <= len(display.strip()) <= 40
+            or any(ord(ch) < 32 or ch in '<>' for ch in display)
+            or not isinstance(instructions, str) or len(instructions) > 600):
+        return False
+    if 'clone_from' in body:
+        source = body['clone_from']
+        if source is not None and (not isinstance(source, str) or not _NAME.fullmatch(source)
+                                   or source == name):
+            return False
+    return 'share_keys' not in body or type(body['share_keys']) is bool
+
+
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  hermes_home: Path, hermes_python) -> tuple[int, dict]:
     if not matches(path):
@@ -59,22 +80,25 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
     home = Path(hermes_home).resolve()
     if method == 'GET':
         probe = await _invoke(argv, home, {'op': 'probe'})
-        return (200, {'supported': True}) if probe.get('supported') is True else (
-            501, {'error': 'unsupported'})
+        if probe.get('supported') is not True:
+            return 501, {'error': 'unsupported'}
+        # Older helpers answer only {'supported': True}: no copy/share choices.
+        answer = {'supported': True}
+        if probe.get('clone') is True:
+            answer['clone'] = True
+            answer['profiles'] = [p for p in probe.get('profiles') or []
+                                  if isinstance(p, str) and _NAME.fullmatch(p)][:100]
+        if probe.get('share_keys') is True:
+            answer['share_keys'] = True
+        return 200, answer
     if isinstance(body, str):
         try:
             body = json.loads(body)
         except ValueError:
             body = None
-    if (not isinstance(body, dict) or set(body) != {'name', 'display_name', 'instructions'}
-            or not isinstance(body.get('name'), str)
-            or not _NAME.fullmatch(body['name'])
-            or not isinstance(body.get('display_name'), str)
-            or not 1 <= len(body['display_name'].strip()) <= 40
-            or any(ord(ch) < 32 or ch in '<>' for ch in body['display_name'])
-            or not isinstance(body.get('instructions'), str)
-            or len(body['instructions']) > 600):
+    if not valid_body(body):
         return 422, {'error': 'invalid_profile', 'message': 'Check the name and instructions.'}
+    # Old phones send only the three fields: same fresh profile, keys shared.
     async with _LOCK:
         result = await _invoke(argv, home, body)
     if result.get('error'):
@@ -84,5 +108,9 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
             not isinstance(result.get('key'), str) or len(result['key']) != 64):
         return 502, {'error': 'create_failed', 'message': 'Could not confirm the new agent.'}
     # No generated key or body in logs. Only the paired phone receives it.
-    return 200, {'profile': result['name'], 'key': result['key'],
-                 'warnings': result.get('warnings', [])}
+    answer = {'profile': result['name'], 'key': result['key'],
+              'warnings': result.get('warnings', [])}
+    if 'clone_from' in body or 'share_keys' in body:
+        answer['cloned_from'] = result.get('cloned_from')
+        answer['shared_keys'] = result.get('shared_keys', True)
+    return 200, answer

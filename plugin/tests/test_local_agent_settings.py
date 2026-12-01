@@ -1,4 +1,5 @@
 """Settings are scoped to the key's profile; deletion is deliberately harder."""
+import base64
 import sys
 from pathlib import Path
 
@@ -10,9 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_local_screen import hermes  # noqa: E402,F401
 
 
-def call(hermes, tmp_path, method, profile='work', key='work-key', body=None):
+def call(hermes, tmp_path, method, profile='work', key='work-key', body=None, sub=''):
     prefix = '' if profile == 'default' else f'/p/{profile}'
-    return settings.handle(method, prefix + '/_herald/agent-settings',
+    return settings.handle(method, prefix + '/_herald/agent-settings' + sub,
         {'Authorization': f'Bearer {key}'} if key else {}, body,
         hermes_url=hermes, hermes_home=tmp_path, hermes_python=[sys.executable])
 
@@ -58,3 +59,62 @@ async def test_default_cannot_delete_even_if_named_in_body(hermes, tmp_path, mon
     assert (await call(hermes, tmp_path, 'GET', profile='default', key='default-key'))[0] == 200
     assert (await call(hermes, tmp_path, 'DELETE', profile='default', key='default-key',
                        body={'confirm': 'default', 'acknowledge_unmanaged': True}))[0] == 422
+
+
+PNG = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'0' * 32).decode()
+
+
+def test_avatar_route():
+    assert is_local_door('/p/work/_herald/agent-settings/avatar')
+    assert is_local_door('/_herald/agent-settings/avatar')
+    assert not is_local_door('/p/work/_herald/agent-settings/avatar/../x')
+
+
+async def test_mcp_switch_reaches_hermes(hermes, tmp_path, monkeypatch):
+    (tmp_path / 'profiles' / 'work').mkdir(parents=True)
+    seen = []
+    async def fake(argv, root, job):
+        seen.append(job)
+        return {'saved': True}
+    monkeypatch.setattr(settings, '_invoke', fake)
+    assert (await call(hermes, tmp_path, 'PATCH', body={'kind': 'mcp', 'name': 'github', 'enabled': False}))[0] == 200
+    assert seen == [{'op': 'mcp', 'profile': 'work', 'name': 'github', 'enabled': False}]
+    assert (await call(hermes, tmp_path, 'PATCH', body={'kind': 'mcp', 'name': 'a b', 'enabled': True}))[0] == 422
+    assert (await call(hermes, tmp_path, 'PATCH', body={'kind': 'mcp', 'name': 'x', 'enabled': 'yes'}))[0] == 422
+
+
+async def test_avatar_put_get_delete(hermes, tmp_path, monkeypatch):
+    (tmp_path / 'profiles' / 'work').mkdir(parents=True)
+    seen = []
+    async def fake(argv, root, job):
+        seen.append(job)
+        return {'found': False} if job['op'] == 'avatar_get' else {'saved': True}
+    monkeypatch.setattr(settings, '_invoke', fake)
+    assert (await call(hermes, tmp_path, 'PUT', sub='/avatar', body={'mime': 'image/png', 'data': PNG}))[0] == 200
+    assert (await call(hermes, tmp_path, 'GET', sub='/avatar')) == (200, {'found': False})
+    assert (await call(hermes, tmp_path, 'DELETE', sub='/avatar'))[0] == 200
+    assert [(j['op'], j.get('mime')) for j in seen] == [
+        ('avatar_put', 'image/png'), ('avatar_get', None), ('avatar_put', None)]
+
+
+@pytest.mark.parametrize('body', [None, {'mime': 'image/gif', 'data': PNG}, {'mime': 'image/png', 'data': 'not base64!'},
+                                  {'mime': 'image/jpeg', 'data': PNG},  # PNG bytes labelled JPEG
+                                  {'mime': 'image/png', 'data': PNG, 'x': 1},
+                                  {'mime': 'image/png', 'data': 'A' * (700 * 1024)}])
+async def test_bad_avatar_never_reaches_hermes(hermes, tmp_path, monkeypatch, body):
+    (tmp_path / 'profiles' / 'work').mkdir(parents=True)
+    async def forbidden(*a):
+        pytest.fail('invalid photo spawned Hermes')
+    monkeypatch.setattr(settings, '_invoke', forbidden)
+    assert (await call(hermes, tmp_path, 'PUT', sub='/avatar', body=body))[0] == 422
+
+
+@pytest.mark.parametrize('key', [None, 'default-key'])
+async def test_other_key_cannot_touch_avatar(hermes, tmp_path, monkeypatch, key):
+    (tmp_path / 'profiles' / 'work').mkdir(parents=True)
+    async def forbidden(*a):
+        pytest.fail('spawned Hermes before checking the profile key')
+    monkeypatch.setattr(settings, '_invoke', forbidden)
+    for method in ('GET', 'PUT', 'DELETE'):
+        assert (await call(hermes, tmp_path, method, key=key, sub='/avatar',
+                           body={'mime': 'image/png', 'data': PNG}))[0] == 401
