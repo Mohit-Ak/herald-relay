@@ -369,10 +369,14 @@ class HeraldRelayClient:
     async def screen_request(self, method: str, path: str, headers: dict, body) -> tuple[int, dict]:
         """The app's screen calls, on either transport (see local_screen.py)."""
         from herald_relay import (  # noqa: PLC0415
-            agent_info, local_bridge, local_files, local_inbox, local_memory, local_model_default,
-            local_passwords, local_screen, tunnel_cli,
+            agent_info, local_bridge, local_files, local_inbox, local_job_runs, local_memory,
+            local_model_default, local_passwords, local_screen, tunnel_cli,
         )
         try:
+            if local_job_runs.matches(path):
+                return await local_job_runs.handle(
+                    method, path, headers or {}, body, hermes_url=self.local_hermes_url,
+                    hermes_home=tunnel_cli.HERMES_HOME)
             if local_files.matches(path):
                 return await local_files.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,
