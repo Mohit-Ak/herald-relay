@@ -394,7 +394,7 @@ def cmd_selfcheck(args: argparse.Namespace) -> int:
     import importlib  # noqa: PLC0415
     from . import bridge_update  # noqa: PLC0415
     for mod in ("relay_client", "edge_tunnel", "local_screen", "local_passwords",
-                "local_bridge", "agent_info", "local_skills", "bridge_update", "plugin",
+                "local_bridge", "local_job_runs", "agent_info", "local_skills", "bridge_update", "plugin",
                 "migrate", "hermes_update", "secure_entry", "secure_entry_cli",
                 "local_model_default", "model_default_helper"):
         importlib.import_module(f"herald_relay.{mod}")

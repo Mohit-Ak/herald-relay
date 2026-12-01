@@ -14,10 +14,10 @@ def is_local_door(path: str) -> bool:
         return True
 
     from herald_relay import (  # noqa: PLC0415
-        agent_info, local_bridge, local_files, local_inbox, local_memory, local_model_default,
-        local_passwords, local_profiles, local_screen,
+        agent_info, local_bridge, local_files, local_inbox, local_job_runs, local_memory,
+        local_model_default, local_passwords, local_profiles, local_screen,
     )
     return bool(local_profiles.matches(path) or local_screen.matches(path) or local_passwords.matches(path)
                 or agent_info.matches(path) or local_bridge.matches(path)
                 or local_memory.matches(path) or local_files.matches(path) or local_inbox.matches(path)
-                or local_model_default.matches(path))
+                or local_model_default.matches(path) or local_job_runs.matches(path))
