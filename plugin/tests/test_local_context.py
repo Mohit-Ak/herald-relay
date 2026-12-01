@@ -48,7 +48,11 @@ async def test_old_hermes_and_missing_session_answer_404(hermes, tmp_path, monke
 
 
 def test_real_hermes_helper_stored_categories(tmp_path):
-    """Exercise real Hermes SessionDB and estimator on an isolated scratch home."""
+    """Exercise real Hermes SessionDB and estimator on an isolated scratch home.
+
+    Needs a Hermes install importable by this interpreter; CI has none, so it
+    skips there and runs on dev hosts where the plugin lives inside Hermes."""
+    pytest.importorskip('hermes_state', reason='real Hermes not installed in this interpreter')
     hermes_python = Path(sys.executable)
     script = r'''
 import json
