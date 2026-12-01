@@ -370,9 +370,13 @@ class HeraldRelayClient:
         """The app's screen calls, on either transport (see local_screen.py)."""
         from herald_relay import (  # noqa: PLC0415
             agent_info, local_bridge, local_files, local_inbox, local_memory, local_model_default,
-            local_passwords, local_screen, tunnel_cli,
+            local_passwords, local_profiles, local_screen, tunnel_cli,
         )
         try:
+            if local_profiles.matches(path):
+                return await local_profiles.handle(
+                    method, path, headers or {}, body, hermes_url=self.local_hermes_url,
+                    hermes_home=tunnel_cli.HERMES_HOME, hermes_python=tunnel_cli._hermes_command())
             if local_files.matches(path):
                 return await local_files.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,
