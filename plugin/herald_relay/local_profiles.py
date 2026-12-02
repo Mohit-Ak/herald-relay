@@ -44,7 +44,7 @@ async def _invoke(argv: list[str], home: Path, data: dict) -> dict:
 
 
 _REQUIRED = {'name', 'display_name', 'instructions'}
-_OPTIONAL = {'clone_from', 'share_keys'}
+_OPTIONAL = {'clone_from', 'share_keys', 'skip_bundled', 'description'}
 
 
 def valid_body(body) -> bool:
@@ -61,7 +61,18 @@ def valid_body(body) -> bool:
         if source is not None and (not isinstance(source, str) or not _NAME.fullmatch(source)
                                    or source == name):
             return False
+    if 'skip_bundled' in body and (type(body['skip_bundled']) is not bool
+                                   or (body['skip_bundled'] and body.get('clone_from') is not None)):
+        return False
+    if 'description' in body and not valid_description(body['description']):
+        return False
     return 'share_keys' not in body or type(body['share_keys']) is bool
+
+
+def valid_description(text) -> bool:
+    """One short line: Hermes' profile.yaml ``description``."""
+    return (isinstance(text, str) and len(text) <= 200
+            and not any(ord(ch) < 32 or ch in '<>' for ch in text))
 
 
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
@@ -90,6 +101,10 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
                                   if isinstance(p, str) and _NAME.fullmatch(p)][:100]
         if probe.get('share_keys') is True:
             answer['share_keys'] = True
+        if probe.get('skip_bundled') is True:
+            answer['skip_bundled'] = True
+        if probe.get('description') is True:
+            answer['description'] = True
         return 200, answer
     if isinstance(body, str):
         try:
@@ -113,4 +128,6 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
     if 'clone_from' in body or 'share_keys' in body:
         answer['cloned_from'] = result.get('cloned_from')
         answer['shared_keys'] = result.get('shared_keys', True)
+    if 'skip_bundled' in body:
+        answer['skipped_bundled'] = result.get('skipped_bundled') is True
     return 200, answer

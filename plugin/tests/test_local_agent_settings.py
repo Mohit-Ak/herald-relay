@@ -118,3 +118,48 @@ async def test_other_key_cannot_touch_avatar(hermes, tmp_path, monkeypatch, key)
     for method in ('GET', 'PUT', 'DELETE'):
         assert (await call(hermes, tmp_path, method, key=key, sub='/avatar',
                            body={'mime': 'image/png', 'data': PNG}))[0] == 401
+
+
+async def test_description_patch_reaches_hermes_as_one_line(hermes, tmp_path, monkeypatch):
+    (tmp_path / 'profiles' / 'work').mkdir(parents=True)
+    seen = []
+    async def fake(argv, root, job):
+        seen.append(job)
+        return {'saved': True, 'description': job['description']}
+    monkeypatch.setattr(settings, '_invoke', fake)
+    status, data = await call(hermes, tmp_path, 'PATCH', body={'description': '  Pays   the bills '})
+    assert status == 200 and data['description'] == 'Pays the bills'
+    assert seen == [{'op': 'description', 'profile': 'work', 'description': 'Pays the bills'}]
+    # Clearing is allowed; multi-line, long, markup and extra keys are not.
+    assert (await call(hermes, tmp_path, 'PATCH', body={'description': ''}))[0] == 200
+    for bad in [{'description': 'a\nb'}, {'description': 'x' * 201}, {'description': '<i>'},
+                {'description': 3}, {'description': 'ok', 'name': 'Ava'}]:
+        assert (await call(hermes, tmp_path, 'PATCH', body=bad))[0] == 422
+    assert len(seen) == 2
+
+
+async def test_description_unsupported_on_old_hermes_is_501(hermes, tmp_path, monkeypatch):
+    (tmp_path / 'profiles' / 'work').mkdir(parents=True)
+    async def fake(argv, root, job):
+        return {'error': 'unsupported'}
+    monkeypatch.setattr(settings, '_invoke', fake)
+    assert (await call(hermes, tmp_path, 'PATCH', body={'description': 'Hi'}))[0] == 501
+
+
+def test_helper_reads_and_writes_hermes_profile_yaml(tmp_path, monkeypatch):
+    """The helper uses Hermes' own profile.yaml reader/writer, user-authored."""
+    import types
+    from herald_relay import agent_settings_helper as helper
+    store = {}
+    profiles = types.ModuleType('hermes_cli.profiles')
+    profiles.read_profile_meta = lambda home: dict(store.get(home, {}))
+    def write(home, *, description=None, description_auto=None):
+        store.setdefault(home, {}).update(description=description, description_auto=description_auto)
+    profiles.write_profile_meta = write
+    monkeypatch.setitem(sys.modules, 'hermes_cli.profiles', profiles)
+    assert helper._description(tmp_path) == {'description': '', 'description_supported': True}
+    write(tmp_path, description='Line one\nline two  ' + 'x' * 300)
+    got = helper._description(tmp_path)
+    assert got['description'].startswith('Line one line two x') and len(got['description']) == 200
+    monkeypatch.setitem(sys.modules, 'hermes_cli.profiles', types.ModuleType('hermes_cli.profiles'))
+    assert helper._description(tmp_path) == {}

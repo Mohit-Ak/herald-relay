@@ -66,6 +66,15 @@ def _avatar_file(home: Path):
     return None, None
 
 
+def _profile_meta():
+    """Hermes' profile.yaml reader/writer, or None on a Hermes without it."""
+    try:
+        from hermes_cli.profiles import read_profile_meta, write_profile_meta
+    except ImportError:
+        return None
+    return read_profile_meta, write_profile_meta
+
+
 def _root() -> Path:
     from hermes_constants import get_default_hermes_root
     root = Path(os.environ['HERMES_HOME']).resolve()
@@ -98,6 +107,15 @@ def _atomic(path: Path, content: str) -> None:
         os.replace(name, path)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def _description(home: Path) -> dict:
+    """``description`` only when this Hermes can also save it."""
+    meta = _profile_meta()
+    if meta is None:
+        return {}
+    text = ' '.join(str(meta[0](home).get('description') or '').split())
+    return {'description': text[:200], 'description_supported': True}
 
 
 def run(job: dict) -> dict:
@@ -137,7 +155,15 @@ def run(job: dict) -> dict:
                          for key, label, _ in toolsets],
             'mcp_servers': _mcp_servers(_raw_config()),
             'has_avatar': _avatar_file(home)[0] is not None,
+            **_description(home),
         }
+    if op == 'description':
+        meta = _profile_meta()
+        if meta is None:
+            return {'error': 'unsupported'}
+        # User-authored: Hermes' auto-describer must not overwrite it later.
+        meta[1](home, description=job['description'], description_auto=False)
+        return {'saved': True, 'description': meta[0](home).get('description', '')}
     if op == 'avatar_get':
         path, ext = _avatar_file(home)
         if path is None:
