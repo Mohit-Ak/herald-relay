@@ -113,3 +113,77 @@ def test_env_never_carries_parent_api_key_and_no_share_keeps_no_keys():
     assert shared.startswith('# Hermes profile env')
     alone = env_lines(base + 'ANTHROPIC_API_KEY=x\n', source, False)
     assert alone == '# Hermes profile env\n'
+
+
+async def test_probe_advertises_skip_bundled_and_description(hermes, tmp_path, monkeypatch):  # noqa: F811
+    async def fake(argv, home, data):
+        return {'supported': True, 'share_keys': True, 'skip_bundled': True, 'description': True}
+    monkeypatch.setattr(local_profiles, '_invoke', fake)
+    assert await call(hermes, tmp_path, 'GET') == (200, {
+        'supported': True, 'share_keys': True, 'skip_bundled': True, 'description': True})
+
+
+async def test_skip_bundled_and_description_reach_hermes(hermes, tmp_path, monkeypatch):  # noqa: F811
+    jobs = []
+    async def fake(argv, home, data):
+        jobs.append(data)
+        return {'name': data['name'], 'key': 'c' * 64, 'skipped_bundled': True}
+    monkeypatch.setattr(local_profiles, '_invoke', fake)
+    body = {'name': 'ava', 'display_name': 'Ava', 'instructions': '',
+            'skip_bundled': True, 'description': 'Pays the bills'}
+    assert await call(hermes, tmp_path, 'POST', body=body) == (200, {
+        'profile': 'ava', 'key': 'c' * 64, 'warnings': [], 'skipped_bundled': True})
+    assert jobs == [body]
+
+
+@pytest.mark.parametrize('extra', [{'skip_bundled': 'yes'}, {'skip_bundled': 1},
+                                   {'skip_bundled': True, 'clone_from': 'work'},
+                                   {'description': 'two\nlines'}, {'description': 'x' * 201},
+                                   {'description': '<b>'}, {'description': 5}])
+async def test_bad_skip_or_description_never_create(hermes, tmp_path, monkeypatch, extra):  # noqa: F811
+    async def forbidden(*a):
+        pytest.fail('invalid request spawned Hermes')
+    monkeypatch.setattr(local_profiles, '_invoke', forbidden)
+    body = {'name': 'ava', 'display_name': 'Ava', 'instructions': '', **extra}
+    status, data = await call(hermes, tmp_path, 'POST', body=body)
+    assert status == 422 and data['error'] == 'invalid_profile'
+
+
+def _fake_provision(monkeypatch, fields):
+    """A stand-in hermes_cli.profile_provision with the given request fields."""
+    import dataclasses
+    import types
+    cls = dataclasses.make_dataclass('ProfileCreateRequest', [(f, object, dataclasses.field(default=None))
+                                                             for f in fields])
+    mod = types.ModuleType('hermes_cli.profile_provision')
+    mod.ProfileCreateRequest = cls
+    mod.provision_profile = lambda request: pytest.fail('created despite refusal')
+    pkg = types.ModuleType('hermes_cli')
+    pkg.profile_provision = mod
+    monkeypatch.setitem(sys.modules, 'hermes_cli', pkg)
+    monkeypatch.setitem(sys.modules, 'hermes_cli.profile_provision', mod)
+
+
+def test_skip_bundled_is_feature_detected_from_hermes(monkeypatch):
+    from herald_relay import profile_create_helper as helper
+    _fake_provision(monkeypatch, ['name', 'description', 'no_skills'])
+    assert helper.can_skip_bundled() is True
+    _fake_provision(monkeypatch, ['name', 'description'])
+    assert helper.can_skip_bundled() is False
+
+
+def test_skip_bundled_refused_with_copy_or_old_hermes(monkeypatch):
+    from herald_relay import profile_create_helper as helper
+    monkeypatch.setattr(helper, 'supported', lambda: True)
+    _fake_provision(monkeypatch, ['name', 'no_skills'])
+    import types
+    profiles = types.ModuleType('hermes_cli.profiles')
+    profiles.normalize_profile_name = lambda n: n
+    profiles.validate_profile_name = lambda n: None
+    monkeypatch.setitem(sys.modules, 'hermes_cli.profiles', profiles)
+    with pytest.raises(ValueError, match='copied agent'):
+        helper.create({'name': 'ava', 'display_name': 'Ava', 'instructions': '',
+                       'clone_from': 'work', 'skip_bundled': True})
+    monkeypatch.setattr(helper, 'can_skip_bundled', lambda: False)
+    with pytest.raises(ValueError, match='without bundled skills'):
+        helper.create({'name': 'ava', 'display_name': 'Ava', 'instructions': '', 'skip_bundled': True})

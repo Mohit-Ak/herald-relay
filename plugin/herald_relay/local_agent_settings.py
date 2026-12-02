@@ -111,6 +111,12 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
               and isinstance(body['soul'], str) and len(body['soul'].encode()) <= 65536):
             job = {'op': 'persona', 'profile': profile,
                    'name': body['name'].strip(), 'soul': body['soul']}
+        elif set(body) == {'description'}:
+            from .local_profiles import valid_description
+            if not valid_description(body['description']):
+                return 422, {'error': 'invalid', 'message': 'Keep the description to one short line.'}
+            job = {'op': 'description', 'profile': profile,
+                   'description': ' '.join(body['description'].split())}
         elif (set(body) == {'kind', 'name', 'enabled'} and body['kind'] in ('skill', 'toolset', 'mcp')
               and isinstance(body['name'], str) and re.fullmatch(r'[A-Za-z0-9_./:-]{1,100}', body['name'])
               and type(body['enabled']) is bool):

@@ -64,11 +64,22 @@ def profile_names() -> list[str]:
     return sorted(n for n in names if isinstance(n, str) and re.fullmatch(r'[a-z][a-z0-9-]{0,39}', n))[:100]
 
 
+def can_skip_bundled() -> bool:
+    """Hermes' ``--no-skills`` create (empty skills/ + opt-out marker)."""
+    import dataclasses
+    try:
+        from hermes_cli.profile_provision import ProfileCreateRequest
+        return any(f.name == 'no_skills' for f in dataclasses.fields(ProfileCreateRequest))
+    except (ImportError, TypeError):
+        return False
+
+
 def probe() -> dict:
     if not supported():
         return {'supported': False}
     clone = _clone_parts() is not None
     return {'supported': True, 'clone': clone, 'share_keys': True,
+            'skip_bundled': can_skip_bundled(), 'description': True,
             'profiles': profile_names() if clone else []}
 
 
@@ -103,6 +114,13 @@ def create(data: dict) -> dict:
 
     name = normalize_profile_name(data['name'])
     validate_profile_name(name)
+    # Hermes' --no-skills: an empty skills/ dir plus the opt-out marker that
+    # `hermes update` honours. A copy brings its source's skills instead.
+    skip_bundled = data.get('skip_bundled') is True
+    if skip_bundled and data.get('clone_from') is not None:
+        raise ValueError('A copied agent keeps the skills of the agent it copies.')
+    if skip_bundled and not can_skip_bundled():
+        raise ValueError('This Hermes cannot create an agent without bundled skills.')
     from hermes_constants import get_default_hermes_root
     root = Path(os.environ['HERMES_HOME']).resolve()
     # Hermes treats ANY subdirectory of ~/.hermes as the default root. Refuse
@@ -129,10 +147,14 @@ def create(data: dict) -> dict:
     # A copied key could temporarily serve the new profile as its parent.
     instructions = (data.get('instructions') or '').replace('<!-- herald:identity:start -->', '').replace(
         '<!-- herald:identity:end -->', '').strip()
+    # Hermes' own profile.yaml description: the one line the phone shows
+    # under the name. Older phones send none, so the instructions stand in.
+    description = ' '.join((data.get('description') or '').split()) or instructions
+    extra = {'no_skills': True} if skip_bundled else {}
     result = provision_profile(ProfileCreateRequest(
-        name=name, description=instructions,
+        name=name, description=description,
         soul=f"# {data['display_name'].strip()}\n\n{instructions}\n",
-        mirror_credentials=False, alias=False))
+        mirror_credentials=False, alias=False, **extra))
     profile_dir = result.path.resolve()
     if profile_dir.parent != root / 'profiles' or profile_dir.is_symlink():
         raise RuntimeError('Profile was created outside the expected home.')
@@ -184,7 +206,8 @@ def create(data: dict) -> dict:
     with os.fdopen(fd, 'w', encoding='utf-8') as out:
         out.write('Created by Herald Bridge\n')
     return {'name': name, 'key': key, 'warnings': result.warnings,
-            'cloned_from': clone_from, 'shared_keys': share_keys}
+            'cloned_from': clone_from, 'shared_keys': share_keys,
+            'skipped_bundled': skip_bundled}
 
 
 def _copy_from(parts: dict, source_dir: Path, profile_dir: Path, display_name: str,
