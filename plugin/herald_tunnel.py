@@ -27,7 +27,7 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, "/home/mohit/projects/herald-relay/plugin")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from herald_relay.relay_client import HeraldRelayClient  # noqa: E402
 
@@ -66,6 +66,7 @@ def _api_key() -> str:
 
 
 async def main() -> int:
+    """Read config and hold the tunnel until the process is stopped."""
     cfg = _config()
     relay_url = cfg.get("relay_url") or os.getenv("HERALD_RELAY_URL", "")
     device_token = cfg.get("device_token") or os.getenv("HERALD_DEVICE_TOKEN", "")

@@ -5,22 +5,25 @@ Usage: python edge_storm_probe.py <edge_url> <N>
 Run `wrangler deploy` while it prints "REDEPLOY NOW".
 """
 import asyncio
+from pathlib import Path
 import logging
+import os
 import random
 import secrets
 import sys
+import tempfile
 import time
 
 import aiohttp
 from aiohttp import web
 
-sys.path.insert(0, "/home/mohit/projects/herald-relay/plugin")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugin"))
 from herald_relay.edge_tunnel import EdgeTunnel  # noqa: E402
 
 logging.basicConfig(level=logging.ERROR)
 EDGE = sys.argv[1].rstrip("/")
 N = int(sys.argv[2])
-TRIGGER = "/home/mohit/.hermes/cache/scratch/storm_redeploy.flag"
+TRIGGER = os.environ.get("STORM_TRIGGER", os.path.join(tempfile.gettempdir(), "storm_redeploy.flag"))
 
 
 async def main():

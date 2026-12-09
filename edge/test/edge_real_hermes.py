@@ -8,7 +8,7 @@ from pathlib import Path
 
 import aiohttp
 
-sys.path.insert(0, "/home/mohit/projects/herald-relay/plugin")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugin"))
 from herald_relay.edge_tunnel import EdgeTunnel  # noqa: E402
 
 EDGE = sys.argv[1].rstrip("/")

@@ -8,8 +8,8 @@ import httpx
 EDGE = sys.argv[1].rstrip("/")
 os.environ["HERALD_EDGE_URL"] = EDGE
 os.environ["HERALD_EDGE_SERVICE_KEY"] = os.environ.get("HERALD_EDGE_SERVICE_KEY", "")
-sys.path.insert(0, "/home/mohit/projects/herald-relay/backend")
-sys.path.insert(0, "/home/mohit/projects/herald-relay/plugin")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugin"))
 from herald_relay.edge_tunnel import EdgeTunnel  # noqa: E402
 from main import app  # noqa: E402
 

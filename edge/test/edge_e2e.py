@@ -3,6 +3,7 @@
 Usage: python edge_e2e.py <edge_url>
 """
 import asyncio
+from pathlib import Path
 import json
 import secrets
 import sys
@@ -11,7 +12,7 @@ import time
 import aiohttp
 from aiohttp import web
 
-sys.path.insert(0, "/home/mohit/projects/herald-relay/plugin")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugin"))
 from herald_relay.edge_tunnel import EdgeTunnel  # noqa: E402
 
 EDGE = sys.argv[1].rstrip("/")

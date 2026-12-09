@@ -6,7 +6,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/home/mohit/projects/herald-relay/backend/venv/bin/python /home/mohit/.hermes/scripts/herald_tunnel.py
+# What `herald-tunnel setup` installs for you. %h is the user's home folder.
+ExecStart=%h/.herald-relay/bin/herald-tunnel run
 Restart=always
 RestartSec=10
 # The tunnel is useless if local Hermes is down, but it reconnects on its own,

@@ -29,13 +29,13 @@ from urllib.parse import parse_qs
 
 import httpx
 
-PLUGIN = Path(os.environ.get("HERALD_RELAY_PLUGIN", "/home/mohit/projects/wt-398-relay/plugin"))
+PLUGIN = Path(os.environ.get("HERALD_RELAY_PLUGIN", Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(PLUGIN))
 from herald_relay import secure_entry  # noqa: E402
 
 HOME = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
 HERMES = os.environ.get("HERMES_URL", "http://127.0.0.1:8642")
-TUNNEL = os.environ.get("HERALD_TUNNEL", "/home/mohit/.hermes/cache/scratch/venv398/bin/herald-tunnel")
+TUNNEL = os.environ.get("HERALD_TUNNEL", str(Path.home() / ".herald-relay/bin/herald-tunnel"))
 PORT = int(os.environ.get("SITE_PORT", "8398"))
 PASSWORD = "se-" + secrets.token_urlsafe(12)
 USER = "ann"
@@ -44,6 +44,7 @@ EVENTS: list[str] = []
 
 
 def api_key() -> str:
+    """The local Hermes API key from ``~/.hermes/.env``."""
     for line in (HOME / ".env").read_text().splitlines():
         if line.startswith("API_SERVER_KEY="):
             return line.split("=", 1)[1].strip()
@@ -51,7 +52,9 @@ def api_key() -> str:
 
 
 class Site(BaseHTTPRequestHandler):
+    """The throwaway sign-in site the agent is asked to log in to."""
     def log_message(self, *a):
+        """Silence the default request log."""
         pass
 
     def _send(self, html: str, code: int = 200):
@@ -63,12 +66,14 @@ class Site(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
+        """Serve the sign-in form."""
         self._send("""<!doctype html><title>Acme sign in</title><h1>Acme sign in</h1>
 <form method=post action=/login><label>Username <input name=username autocomplete=username></label>
 <label>Password <input type=password name=password autocomplete=current-password></label>
 <button type=submit>Sign in</button></form>""")
 
     def do_POST(self):
+        """Record a sign-in attempt and say whether the password matched."""
         n = int(self.headers.get("Content-Length") or 0)
         form = parse_qs(self.rfile.read(n).decode())
         u, p = form.get("username", [""])[0], form.get("password", [""])[0]
@@ -103,6 +108,7 @@ async def phone(key: str, stop: asyncio.Event) -> dict:
 
 
 async def main() -> int:
+    """Run the end-to-end check. Returns the exit code."""
     key = api_key()
     srv = HTTPServer(("127.0.0.1", PORT), Site)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
