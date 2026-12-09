@@ -129,6 +129,11 @@ class _StubDB:
 # ── entry point ─────────────────────────────────────────────────────────────
 
 def get_db():
+    """Return the process-wide document store, creating it on first use.
+
+    ``HERALD_INMEMORY_DB=1`` selects the in-process stand-in; otherwise
+    Firestore with Application Default Credentials (``GCP_PROJECT_ID``).
+    """
     global _app, _db
     if _db is None:
         if os.getenv("HERALD_INMEMORY_DB") == "1":

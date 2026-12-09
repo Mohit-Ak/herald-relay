@@ -53,6 +53,7 @@ EXPIRES_DAYS = 365  # TUF: targets metadata expire about yearly
 
 
 def sign_envelope(manifest: dict, private_pem: bytes, key_id: str = KEY_ID) -> dict:
+    """Sign *manifest* with an Ed25519 key and return the DSSE envelope."""
     from cryptography.hazmat.primitives import serialization  # noqa: PLC0415
     key = serialization.load_pem_private_key(private_pem, password=None)
     body = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
@@ -95,6 +96,7 @@ def _package() -> str:
 
 
 def build_wheel(out_dir: Path) -> Path:
+    """Build the plugin wheel into *out_dir* and return its path."""
     subprocess.run(["uv", "build", "--wheel", "--out-dir", str(out_dir), str(REPO / "plugin")],
                    check=True)
     wheels = sorted(out_dir.glob(f"{_package().replace('-', '_')}-*-py3-none-any.whl"))
@@ -142,6 +144,7 @@ def hermes_block(prev: dict | None, args) -> dict | None:
 
 
 def main() -> int:
+    """Parse the command line, build or re-sign a release, write the manifest."""
     p = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     p.add_argument("--rollout", type=int, default=10, help="percent of machines (0-100)")
     p.add_argument("--min-supported", default="",

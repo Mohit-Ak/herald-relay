@@ -18,11 +18,13 @@ def _get_fernet() -> Fernet:
 
 
 class KeyRequest(BaseModel):
+    """Body of ``POST /billing/key``."""
     device_token: str
     gemini_api_key: str
 
 
 class CreditsAddRequest(BaseModel):
+    """Body of ``POST /billing/credits/add``."""
     device_token: str
     amount_usd: float
 
@@ -30,6 +32,7 @@ class CreditsAddRequest(BaseModel):
 # POST /billing/key - store encrypted Gemini API key
 @router.post("/key")
 async def store_api_key(req: KeyRequest):
+    """Encrypt the device's own model API key (Fernet) and store it; sets plan ``byok``."""
     f = _get_fernet()
     encrypted = f.encrypt(req.gemini_api_key.encode()).decode()
     db = get_db()
@@ -53,6 +56,7 @@ async def store_api_key(req: KeyRequest):
 # GET /billing/credits
 @router.get("/credits")
 async def get_credits(device_token: str):
+    """Plan and remaining credits for one device."""
     db = get_db()
     dev_doc = db.collection("devices").document(device_token).get()
     if not dev_doc.exists:
@@ -68,6 +72,7 @@ async def get_credits(device_token: str):
 # POST /billing/credits/add
 @router.post("/credits/add")
 async def add_credits(req: CreditsAddRequest):
+    """Add credits to a device ($5 = 100) and switch its plan to ``credits``."""
     db = get_db()
     dev_ref = db.collection("devices").document(req.device_token)
     dev_doc = dev_ref.get()
@@ -88,6 +93,7 @@ async def add_credits(req: CreditsAddRequest):
 # GET /billing/key/decrypt (internal, localhost only)
 @router.get("/key/decrypt")
 async def decrypt_key(device_token: str, request: Request):
+    """Return the stored API key in plain text. Loopback callers only."""
     if not request.client or request.client.host not in ("127.0.0.1", "::1", "localhost"):
         raise HTTPException(403, "Internal endpoint")
     db = get_db()

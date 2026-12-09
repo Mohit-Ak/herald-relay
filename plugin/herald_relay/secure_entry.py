@@ -67,10 +67,12 @@ _ORIGIN = re.compile(r"^https?://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?$")
 # ── encoding ────────────────────────────────────────────────────────────
 
 def b64e(b: bytes) -> str:
+    """URL-safe base64 without padding."""
     return base64.urlsafe_b64encode(b).decode().rstrip("=")
 
 
 def b64d(s: str) -> bytes:
+    """Decode URL-safe base64 without padding. Raises ValueError on anything else."""
     if not isinstance(s, str) or len(s) > MAX_CT_B64 * 2 or not re.fullmatch(r"[A-Za-z0-9_-]*", s):
         raise ValueError("bad base64url")
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
@@ -107,6 +109,7 @@ def transcript(req: dict) -> bytes:
 # ── files ───────────────────────────────────────────────────────────────
 
 def spool(home: Path) -> Path:
+    """The private directory (mode 0700) that holds secure-entry requests and answers."""
     d = Path(home) / "herald" / "secure-entry"
     d.mkdir(parents=True, exist_ok=True)
     try:
@@ -199,6 +202,7 @@ def _state(home: Path, rid: str) -> dict:
 
 
 def cleanup(home: Path, rid: str) -> None:
+    """Remove every file of one request."""
     d = spool(home)
     for suffix in (".req.json", ".seen", ".ans.json"):
         try:
@@ -281,6 +285,7 @@ def verify(req: dict) -> bool:
 # ── the door (answered by the tunnel; it never sees plain text) ─────────
 
 def matches(path: str) -> bool:
+    """True when *path* (query string ignored) is one of this module's routes."""
     return _ROUTE.match((path or "").split("?", 1)[0]) is not None
 
 
@@ -321,6 +326,11 @@ def pending(home: Path, *, now: float | None = None, mark_seen: bool = False) ->
 
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  hermes_home: Path) -> tuple[int, dict]:
+    """List pending secure-entry requests, or accept the app's encrypted answer to one.
+
+    Returns ``(status, json_body)``. Requires the profile's API key. Only
+    ciphertext passes through here.
+    """
     from herald_relay import local_screen  # noqa: PLC0415
 
     m = _ROUTE.match((path or "").split("?", 1)[0])

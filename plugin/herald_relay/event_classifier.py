@@ -29,6 +29,7 @@ DONE = "DONE"
 
 @dataclass
 class ClassifiedEvent:
+    """The signal chosen for one Hermes event, with optional text to show or speak."""
     signal: str                    # one of the 5 constants above
     summary: Optional[str] = None  # human-readable summary for MILESTONE/DONE
     spoken_text: Optional[str] = None  # what Herald should say for QUESTION/DONE

@@ -58,6 +58,7 @@ _OFF = ("0", "false", "no", "off")
 # ── may we move? ─────────────────────────────────────────────────────────────
 
 def target_layout(home: Optional[Path] = None) -> bu.Layout:
+    """The layout a moved bridge ends up in: ``~/.herald-relay`` or ``HERALD_BRIDGE_ROOT``."""
     explicit = os.environ.get("HERALD_BRIDGE_ROOT", "").strip()
     root = Path(explicit).expanduser() if explicit else (home or Path.home()) / ".herald-relay"
     return bu.Layout(root=root, versions=root.with_name(root.name + "-versions"))
@@ -205,6 +206,7 @@ def _rewrite_exec(value: str, new_bin: str, root: Path) -> Optional[str]:
 
 
 def repoint_unit(unit_file: Path, new_bin: str, root: Path) -> bool:
+    """Rewrite only the ``ExecStart`` line of a systemd unit to the new launcher. True when changed."""
     try:
         text = unit_file.read_text()
     except OSError:
@@ -259,12 +261,14 @@ def repoint_launchers(root: Path, *, hermes_home: Path, unit_dir: Optional[Path]
 
 
 def record(hermes_home: Path, result: dict) -> None:
+    """Store the result of a move in the bridge update state file."""
     st = bu.load_state(hermes_home / "herald" / "bridge-update.json")
     st["migration"] = dict(result, at=time.time())
     bu.save_state(st, hermes_home / "herald" / "bridge-update.json")
 
 
 def reexec(root: Path, argv: list[str]) -> None:  # pragma: no cover - replaces the process
+    """Flush output, then replace this process with ``herald-tunnel`` from *root*."""
     # execv drops whatever is still buffered: a piped stdout would lose the
     # "Moving Herald Bridge…" lines the user (or an agent) is reading.
     for stream in (sys.stdout, sys.stderr):

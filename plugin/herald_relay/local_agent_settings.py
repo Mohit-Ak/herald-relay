@@ -20,10 +20,12 @@ _LOCK = asyncio.Lock()
 
 
 def route(path: str):
+    """The regex match for *path* (query string ignored), or ``None``."""
     return _ROUTE.fullmatch((path or '').split('?', 1)[0])
 
 
 def matches(path: str) -> bool:
+    """True when *path* (query string ignored) is one of this module's routes."""
     return route(path) is not None
 
 
@@ -71,6 +73,12 @@ def _avatar_job(method: str, profile: str, body):
 
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  hermes_home: Path, hermes_python) -> tuple[int, dict]:
+    """Answer one app request for this door.
+
+    Returns ``(status, json_body)``. The caller must present the API key of
+    the profile named in the path; it is checked against local Hermes before
+    anything else is read or done.
+    """
     match = route(path)
     if match is None:
         return 404, {'error': 'not_found'}

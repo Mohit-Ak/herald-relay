@@ -70,6 +70,7 @@ def load_release() -> Optional[dict]:
 
 
 def min_plugin_version(manifest: Optional[dict] = None) -> str:
+    """Oldest Herald Bridge the app fully supports: ``MIN_PLUGIN_VERSION`` or the manifest's ``min_supported``."""
     if os.getenv("MIN_PLUGIN_VERSION"):
         return os.environ["MIN_PLUGIN_VERSION"]
     if manifest is None:
@@ -97,6 +98,7 @@ def _require_ops(token: Optional[str]) -> None:
 
 @router.get("/plugin/manifest", summary="Signed Herald Bridge release manifest")
 async def plugin_manifest():
+    """Serve the signed release manifest (404 when no release is offered)."""
     rel = load_release()
     if not rel:
         raise HTTPException(status_code=404, detail={"error": "no_release"})
@@ -109,6 +111,7 @@ async def plugin_manifest():
 
 
 class UpdateNowRequest(BaseModel):
+    """Body of ``POST /relay/plugin/update-now``: one device, or all connected ones."""
     device_token: Optional[str] = None
     all: bool = False
     # True: "check Hermes now" (hermes_update.py) instead of Herald Bridge.
@@ -118,6 +121,7 @@ class UpdateNowRequest(BaseModel):
 @router.post("/plugin/update-now", summary="Ask machines to check for an update now (ops)")
 async def plugin_update_now(req: UpdateNowRequest,
                             x_herald_ops_token: Optional[str] = Header(None)):
+    """Tell connected machines to check for an update now. Ops token required."""
     _require_ops(x_herald_ops_token)
     from routers import tunnel  # noqa: PLC0415
     from services import edge_client  # noqa: PLC0415
@@ -139,6 +143,7 @@ async def plugin_update_now(req: UpdateNowRequest,
 
 @router.get("/plugin/versions", summary="Machines per Herald Bridge version (ops)")
 async def plugin_versions(x_herald_ops_token: Optional[str] = Header(None)):
+    """Count connected machines per Herald Bridge and Hermes version. Ops token required."""
     _require_ops(x_herald_ops_token)
     return count_versions()
 

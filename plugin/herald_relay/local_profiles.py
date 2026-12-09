@@ -21,6 +21,7 @@ _LOCK = asyncio.Lock()
 
 
 def matches(path: str) -> bool:
+    """True when *path* (query string ignored) is one of this module's routes."""
     return _ROUTE.fullmatch((path or '').split('?', 1)[0]) is not None
 
 
@@ -48,6 +49,7 @@ _OPTIONAL = {'clone_from', 'share_keys', 'skip_bundled', 'description'}
 
 
 def valid_body(body) -> bool:
+    """True when *body* is a well-formed create-profile request with no unknown fields."""
     if not isinstance(body, dict) or not _REQUIRED <= set(body) <= _REQUIRED | _OPTIONAL:
         return False
     name, display, instructions = body.get('name'), body.get('display_name'), body.get('instructions')
@@ -77,6 +79,11 @@ def valid_description(text) -> bool:
 
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  hermes_home: Path, hermes_python) -> tuple[int, dict]:
+    """Probe for, or create, a named Hermes profile.
+
+    Returns ``(status, json_body)``. Only the default profile's API key is
+    accepted, because creating a profile affects the whole machine.
+    """
     if not matches(path):
         return 404, {'error': 'not_found'}
     if method not in ('GET', 'POST'):

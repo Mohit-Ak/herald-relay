@@ -17,6 +17,7 @@ RUN = "livecheck-run-1"
 
 
 def post(path, body):
+    """POST *body* as JSON to the relay; return ``(status, text)``, never raise."""
     req = urllib.request.Request(
         RELAY + path,
         data=json.dumps(body).encode(),

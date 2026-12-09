@@ -121,7 +121,8 @@ jobs:
           path: dist/
 
   publish:
-    if: github.event_name != 'pull_request'
+    # Never for a pull request, and only from the canonical repository.
+    if: github.event_name != 'pull_request' && github.repository == 'Mohit-Ak/herald-relay'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

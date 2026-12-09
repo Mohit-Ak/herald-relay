@@ -56,19 +56,19 @@ class TestRelayUrlIsDialableByTheDevice:
         r = client.post(
             "/push/register",
             json={"platform": "android", "plan": "self_hosted"},
-            headers={"Host": "34.173.138.246:8082"},
+            headers={"Host": "203.0.113.10:8082"},
         )
         assert r.status_code == 200, r.text
         url = r.json()["relay_url"]
         assert "localhost" not in url
-        assert url == "ws://34.173.138.246:8082/relay/connect"
+        assert url == "ws://203.0.113.10:8082/relay/connect"
 
     def test_placeholder_domain_is_not_handed_to_the_device(self, client, monkeypatch):
         monkeypatch.setenv("HERALD_RELAY_URL", "wss://relay.herald.app")
         r = client.post(
             "/push/register",
             json={"platform": "android", "plan": "cloud"},
-            headers={"Host": "34.173.138.246:8082"},
+            headers={"Host": "203.0.113.10:8082"},
         )
         assert r.status_code == 200, r.text
         assert "relay.herald.app" not in r.json()["relay_url"]
@@ -78,7 +78,7 @@ class TestRelayUrlIsDialableByTheDevice:
         r = client.post(
             "/push/register",
             json={"platform": "android", "plan": "cloud"},
-            headers={"Host": "34.173.138.246:8082"},
+            headers={"Host": "203.0.113.10:8082"},
         )
         assert r.status_code == 200, r.text
         assert r.json()["relay_url"] == "wss://relay.example.com/relay/connect"

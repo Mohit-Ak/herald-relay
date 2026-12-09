@@ -1,0 +1,11 @@
+# Lint gate for CI: `ruff check .`
+#
+# The rule set is small on purpose. It catches what breaks at run time
+# (syntax errors, undefined names, comparisons that are always wrong) and
+# leaves style alone, so a contributor is never asked to reformat code they
+# did not write. Widen it in a pull request of its own.
+target-version = "py311"
+extend-exclude = ["website"]
+
+[lint]
+select = ["E9", "F63", "F7", "F82"]

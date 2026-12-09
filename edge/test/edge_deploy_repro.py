@@ -1,9 +1,10 @@
 """Repro: N devices, redeploy, then hit EVERY device and report per-device status + body."""
 import asyncio, logging, secrets, subprocess, sys, time, os
+from pathlib import Path
 from collections import Counter
 import aiohttp
 from aiohttp import web
-sys.path.insert(0, "/home/mohit/projects/herald-relay/plugin")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugin"))
 from herald_relay.edge_tunnel import EdgeTunnel  # noqa: E402
 logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s")
 EDGE = sys.argv[1].rstrip("/"); N = int(sys.argv[2])
@@ -20,7 +21,7 @@ async def main():
         await asyncio.sleep(0.5)
     print(f"connected {sum(t.connected.is_set() for t in tuns)}/{N} in {time.time()-t0:.1f}s", flush=True)
     env = dict(os.environ)
-    p = await asyncio.create_subprocess_shell("cd /home/mohit/projects/herald-relay/edge && npx -y wrangler@latest deploy 2>&1 | grep -E 'Version ID'", env=env)
+    p = await asyncio.create_subprocess_shell(f"cd {Path(__file__).resolve().parents[1]} && npx -y wrangler@latest deploy 2>&1 | grep -E 'Version ID'", env=env)
     await p.wait()
     print("redeployed", flush=True)
     for wait in (5, 60):

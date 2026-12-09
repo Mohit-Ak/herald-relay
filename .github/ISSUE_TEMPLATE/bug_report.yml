@@ -1,0 +1,66 @@
+name: Bug report
+description: Herald Bridge or Herald Relay does something wrong
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This tracker is public. **Do not paste a device token, a pairing link, an API key or a private transcript.** Replace them with `<token>` and `<key>`.
+        For problems with the Herald app itself, use **Menu → Report a problem** in the app instead.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - Herald Bridge (herald-tunnel, on the computer that runs Hermes)
+        - Herald Relay (backend/)
+        - Edge relay (edge/)
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. herald-tunnel setup
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: bridge
+    attributes:
+      label: Herald Bridge version
+      description: Run `herald-tunnel update --status`, or give the commit if you run from source.
+      placeholder: "0.9.10"
+  - type: input
+    id: hermes
+    attributes:
+      label: Hermes version
+      description: Run `hermes --version`.
+      placeholder: "0.23.4"
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and Python version
+      placeholder: "Ubuntu 24.04, Python 3.12"
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `herald-tunnel status`
+      description: Replace the device token in the output with `<token>`.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`journalctl --user -u herald-tunnel -n 100`, with tokens and keys removed."
+      render: text

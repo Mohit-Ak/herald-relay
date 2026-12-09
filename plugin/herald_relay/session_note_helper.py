@@ -51,11 +51,13 @@ def _with_session_db(job: dict) -> dict:
 
 
 def run(job: dict) -> dict:
+    """Append one assistant note to a Herald API conversation, with whichever store this Hermes has."""
     result = _with_store(job)
     return result if result is not None else _with_session_db(job)
 
 
 def main() -> None:
+    """Read one JSON job from stdin, run it, print one JSON line."""
     try:
         result = run(json.load(sys.stdin))
     except Exception:  # noqa: BLE001

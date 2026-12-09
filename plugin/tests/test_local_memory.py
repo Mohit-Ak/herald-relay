@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_local_screen import hermes  # noqa: E402,F401  (a tiny local Hermes that knows one key per profile)
 
 D = "\n§\n"
-HERALD = "Herald account: the user's name is Ron. the user talks to this agent by voice."
+HERALD = "Herald account: the user's name is Sam. the user talks to this agent by voice."
 
 FAKE_TOOLS = '''
 import contextvars, os

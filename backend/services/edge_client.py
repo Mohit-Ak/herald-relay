@@ -31,10 +31,12 @@ _client: Optional[httpx.AsyncClient] = None
 
 
 def edge_url() -> str:
+    """Base URL of the edge relay (``HERALD_EDGE_URL``), or ``""``."""
     return os.getenv("HERALD_EDGE_URL", "").rstrip("/")
 
 
 def enabled() -> bool:
+    """True when an edge relay is configured."""
     return bool(edge_url())
 
 
@@ -51,6 +53,7 @@ def _device_base(token: str) -> str:
 
 
 async def is_online(token: str) -> bool:
+    """True when the device holds a socket at the edge. Cached for a few seconds."""
     if not enabled() or not token:
         return False
     now = time.monotonic()
@@ -70,6 +73,7 @@ async def is_online(token: str) -> bool:
 
 
 def forget(token: str) -> None:
+    """Drop the cached online state of one device."""
     _status_cache.pop(token, None)
 
 

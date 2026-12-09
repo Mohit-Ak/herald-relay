@@ -1,0 +1,37 @@
+name: Feature request
+description: Suggest a change to Herald Bridge or Herald Relay
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Requests for the Herald app itself belong in **Menu → Report a problem** in the app. This tracker covers the Bridge and the relay.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What can you not do today?
+      description: Describe the problem before the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What do you propose?
+      description: A route, a command, a config key. docs/EXTENDING.md shows where each kind of change goes.
+    validations:
+      required: true
+  - type: textarea
+    id: compat
+    attributes:
+      label: Effect on installed Bridges and on the app
+      description: Does an older Bridge, relay or app keep working? Does it need a change in the app?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Will you work on it?
+      options:
+        - label: I can open a pull request for this.

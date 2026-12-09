@@ -1,0 +1,39 @@
+# Secret scanning for this repository. CI runs:
+#   gitleaks detect --source . --config .gitleaks.toml --redact
+# over the full history. Run the same command before you push.
+title = "herald-relay"
+
+[extend]
+useDefault = true
+
+# The default rules miss Google OAuth access tokens. One was committed in a
+# firebase-debug.log (see the allowlist entry below), so look for them.
+[[rules]]
+id = "google-oauth-access-token"
+description = "Google OAuth access token"
+regex = '''ya29\.[0-9A-Za-z_.-]{60,}'''
+keywords = ["ya29."]
+
+  # History only. website/firebase-debug.log was committed once with the
+  # access token from a "firebase deploy" command line. The token expired an
+  # hour after it was issued (checked against Google's tokeninfo: invalid) and
+  # the file is deleted from the tree. The commit stays in history, so the
+  # finding is allowlisted for that commit and that path, nothing wider.
+  [[rules.allowlists]]
+  condition = "AND"
+  commits = ["bb8837fefba5267bd53c476186b9e04d0772ed28"]
+  paths = ['''^website/firebase-debug\.log$''']
+
+[allowlist]
+description = "Test fixtures and documentation placeholders. Not credentials."
+regexes = [
+  # Fixed device token used by the screen tests.
+  '''tok-0123456789abcdef''',
+  # Placeholder in an old config example.
+  '''a1b2c3d4e5f6\.\.\.''',
+]
+paths = [
+  # Published test vector for secure entry. The keys in it are the byte
+  # sequences 1..32 and "ABC...", shared with the app's own test.
+  '''^plugin/tests/secure_entry_vector\.json$''',
+]

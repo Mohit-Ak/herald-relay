@@ -197,6 +197,7 @@ async def _proxy(token: str, method: str, path: str, body=None, headers: dict | 
 
 @router.get("/health")
 async def hermes_health(request: Request):
+    """Whether this device's machine is reachable, answered without a tunnel round trip."""
     token = _device_token(request)
     connected = await _is_connected(token)
     # Return relay connection status immediately — don't block on a tunnel round-trip.
@@ -241,6 +242,7 @@ async def hermes_health_detailed(request: Request):
 
 @router.get("/v1/models")
 async def get_models(request: Request):
+    """Proxy ``GET /v1/models`` to the device's Hermes."""
     token = _device_token(request)
     if not await _is_connected(token):
         _offline_response()
@@ -249,6 +251,7 @@ async def get_models(request: Request):
 
 @router.get("/v1/channels")
 async def get_channels(request: Request):
+    """Proxy ``GET /v1/channels`` to the device's Hermes."""
     token = _device_token(request)
     if not await _is_connected(token):
         _offline_response()
@@ -309,6 +312,7 @@ async def _sse_generator(token: str, method: str, path: str, body, headers: dict
 
 @router.post("/v1/runs")
 async def start_run(request: Request):
+    """Start a Hermes run and stream its events back as SSE."""
     token = _device_token(request)
     if not await _is_connected(token):
         _offline_response()
@@ -321,6 +325,7 @@ async def start_run(request: Request):
 
 @router.get("/v1/runs/{run_id}/events")
 async def run_events(run_id: str, request: Request):
+    """Stream the events of an existing run as SSE."""
     token = _device_token(request)
     if not await _is_connected(token):
         _offline_response()
@@ -332,6 +337,7 @@ async def run_events(run_id: str, request: Request):
 
 @router.post("/v1/runs/{run_id}/stop")
 async def stop_run(run_id: str, request: Request):
+    """Proxy a stop request for one run."""
     token = _device_token(request)
     if not await _is_connected(token):
         _offline_response()
@@ -340,6 +346,7 @@ async def stop_run(run_id: str, request: Request):
 
 @router.post("/v1/runs/{run_id}/approval")
 async def approve_run(run_id: str, request: Request):
+    """Proxy the user's approve/deny answer for one run."""
     token = _device_token(request)
     if not await _is_connected(token):
         _offline_response()
@@ -372,6 +379,11 @@ async def approve_run(run_id: str, request: Request):
     methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
 )
 async def device_scoped(device_token: str, full_path: str, request: Request):
+    """Proxy any Hermes path for the device named in the URL.
+
+    ``/hermes/d/<device_token>/<path>`` carries the token in the path, so a
+    caller that builds URLs as ``base + path`` can use it as its base URL.
+    """
     if not await _is_connected(device_token):
         _offline_response()
 
@@ -425,6 +437,12 @@ async def device_scoped(device_token: str, full_path: str, request: Request):
     methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
 )
 async def passthrough(full_path: str, request: Request):
+    """Proxy any other ``/hermes/<path>`` to the device's Hermes.
+
+    The device comes from the ``X-Device-Token`` header or the
+    ``device_token`` query parameter, or is the only connected device when
+    neither is sent. The parameter is removed before the request is forwarded.
+    """
     token = _device_token(request)
     if not await _is_connected(token):
         _offline_response()

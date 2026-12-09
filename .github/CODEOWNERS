@@ -1,0 +1,9 @@
+# Review is requested from these owners when a pull request changes a matching path.
+*                               @Mohit-Ak
+
+# Anything that ships code to users' machines or deploys the hosted relay.
+/.github/                       @Mohit-Ak
+/scripts/release_plugin.py      @Mohit-Ak
+/backend/release/               @Mohit-Ak
+/plugin/herald_relay/bridge_update.py  @Mohit-Ak
+/plugin/herald_relay/hermes_update.py  @Mohit-Ak

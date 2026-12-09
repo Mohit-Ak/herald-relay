@@ -1,13 +1,16 @@
+"""Device and session records."""
 from pydantic import BaseModel
 from enum import Enum
 
 
 class Plan(str, Enum):
+    """How a device pays for model calls."""
     BYOK = "byok"       # bring your own key
     CREDITS = "credits"
 
 
 class Device(BaseModel):
+    """A registered device: one record per device token."""
     device_token: str
     fcm_token: str | None = None
     platform: str = "android"   # android | ios
@@ -20,6 +23,7 @@ class Device(BaseModel):
 
 
 class RelaySession(BaseModel):
+    """One WebSocket session of a plugin (legacy transport)."""
     relay_id: str
     device_token: str
     connected_at: float

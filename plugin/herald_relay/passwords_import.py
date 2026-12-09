@@ -153,6 +153,7 @@ def _otp_of(store, buf, olds) -> str:
 
 
 def run_import(text: str, profile: str, store=None) -> dict:
+    """Import a Chrome CSV export into the vault in one write. Returns counts only."""
     if store is None:
         from agent.vault_store import get_vault_store  # Hermes' own vault
         store = get_vault_store()
@@ -216,6 +217,7 @@ def run_import(text: str, profile: str, store=None) -> dict:
 
 
 def count(store=None) -> dict:
+    """How many logins the vault holds."""
     if store is None:
         from agent.vault_store import get_vault_store
         store = get_vault_store()
@@ -242,6 +244,7 @@ def _shred(path: str) -> None:
 
 
 def main(argv=None) -> int:
+    """Command line entry point; prints one JSON line: counts, or an error code."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--profile", default="Chrome", help="label for this Chrome profile")
     ap.add_argument("--profile-b64", default="",

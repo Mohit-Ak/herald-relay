@@ -1,198 +1,179 @@
-# Herald Relay
+# Herald Relay and Herald Bridge
 
-**Cloud relay that bridges Herald voice app push notifications to local Hermes instances behind NAT.**
+Talk to a [Hermes](https://github.com/NousResearch/hermes-agent) agent on your own computer from your phone, without opening a port.
 
-```
-Phone (Flutter) ←── push notification ──── Herald Relay (GCE) ←── SSE/POST ──── Hermes (local machine)
-```
+This repository holds the open source half of [Herald](https://heraldbridge.dev):
 
-Herald Relay is the SaaS backend that makes Herald work anywhere. Hermes runs on your local machine. Herald Cloud pushes tasks and events through this relay to your phone, and routes your approvals back.
+- **Herald Bridge** (`plugin/`): a small program you install next to Hermes. It dials out to a relay and answers requests against your local Hermes. Published on PyPI as [`herald-bridge`](https://pypi.org/project/herald-bridge/).
+- **Herald Relay** (`backend/`): the FastAPI service the Bridge dials. It passes requests from the phone to the Bridge and sends push notifications.
+- **Edge relay** (`edge/`): an experimental Cloudflare Worker that does the same job with one hibernating WebSocket per computer.
 
----
-
-## Report a problem
-
-- **Voice calls, missed callbacks, and app problems:** use **Menu → Report a problem** in Herald Bridge. It sends the report privately to Herald support and gives you a report ID. If you can't open the app, use the [Herald support page](https://heraldbridge.dev/docs/support).
-- **Bridge code or installation bugs:** use [this repository's issue tracker](https://github.com/Mohit-Ak/herald-relay/issues). Don't include pairing links, keys, private notification URLs, or private transcripts in a public issue.
-
-Older signed installs can appear as `hermes-herald` in Python package metadata. That is a legacy distribution name, not a GitHub repository name. The public package is [`herald-bridge`](https://pypi.org/project/herald-bridge/), and its source is [`Mohit-Ak/herald-relay`](https://github.com/Mohit-Ak/herald-relay).
-
-## Architecture
+The Herald mobile app and the Herald backend that runs voice calls are closed source. They reach your agent only through the relay in this repository. See [How this relates to the Herald app](#how-this-relates-to-the-herald-app).
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│  Flutter (Herald app)                                        │
-│  ├─ PushService   — FCM tokens, push notification handling   │
-│  ├─ MonitorService — SSE stream for live run updates         │
-│  ├─ RelayProvider  — device pairing, health, approval state  │
-│  └─ BurstScreen    — live event feed + approval UI           │
-└──────────────┬────────────────────────────┬─────────────────┘
-               │ push notification (FCM)    │ SSE+POST
-               ▼                            ▼
-┌──────────────────────────────────────────────────────────────┐
-│  Herald Relay (FastAPI, GCE us-central1)                     │
-│  ├─ /push/register    — device registration + FCM token      │
-│  ├─ /tunnel/connect   — plugin registers its AgentCard       │
-│  ├─ /tunnel/events    — SSE: Cloud→Plugin (A2A tasks)        │
-│  ├─ /tunnel/update    — POST: Plugin→Cloud (classified events)│
-│  ├─ /tunnel/approval  — POST: Flutter approve/deny           │
-│  ├─ /tunnel/pending_approvals — GET: offline approval flush  │
-│  ├─ /monitor/{token}/{run_id} — SSE: Cloud→Flutter (live)    │
-│  └─ /hermes/v1/*      — transparent proxy to local Hermes    │
-│                                                              │
-│  Persistence: Firestore (eh-voice-ai project)                │
-└──────────────┬───────────────────────────────────────────────┘
-               │ SSE tunnel (httpx, reconnect with backoff)
-               ▼
-┌──────────────────────────────────────────────────────────────┐
-│  Herald Bridge plugin (Python, runs with Hermes)             │
-│  ├─ HeraldRelayClient — SSE subscriber + POST update sender  │
-│  ├─ EventClassifier   — 5-tier: IGNORE/ACCUM/MILESTONE/Q/DONE│
-│  └─ HeraldRelayPlugin — Hermes plugin entrypoint             │
-└──────────────────────────────────────────────────────────────┘
+Herald app ──HTTPS──▶ Herald Relay ◀──outbound SSE + POST── Herald Bridge ──HTTP──▶ Hermes
+ (phone)              backend/                               plugin/               127.0.0.1:8642
+                         │
+                         └── push notification (FCM) ──▶ phone
 ```
 
----
+The computer that runs Hermes makes every connection itself. Nothing listens on it. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
-## Event Classifier Tiers
+## Use it with the Herald app
 
-| Signal | Meaning | Flutter action |
-|--------|---------|----------------|
-| `IGNORE` | Noise (tool internals, retries) | Dropped silently |
-| `ACCUMULATE` | Progress text worth showing | Appended to feed |
-| `MILESTONE` | Meaningful step complete | Highlighted card in feed |
-| `QUESTION` | Hermes needs a decision | Approval sheet (blocks run) |
-| `DONE` | Task finished | Done bar with summary |
-
----
-
-## Approval Flow
-
-```
-Hermes emits QUESTION
-   → Plugin sends QUESTION update to Relay
-   → Relay forwards to Flutter monitor SSE
-   → Flutter shows ApprovalSheet (cannot dismiss without deciding)
-   → User taps Approve or Deny
-   → Flutter POSTs /tunnel/approval
-   → Relay delivers to plugin SSE queue (or Firestore if offline)
-   → Plugin unblocks _wait_for_approval()
-   → If approved: Hermes continues
-   → If denied: DONE sent with denial message
-```
-
----
-
-## Setup
-
-### Herald Cloud (GCE)
-```bash
-# Backend is live at herald-api.eventhorizonlabs.xyz
-curl https://herald-api.eventhorizonlabs.xyz/health
-# {"status":"ok","service":"herald-relay","connected_devices":0}
-```
-
-### Install Hermes plugin
-
-One command set on any Linux machine running a Hermes `api_server`. Install into
-`~/.herald-relay`, the only place Herald Bridge updates itself (PyPI name:
-`herald-bridge`):
+You need the Herald app and a Linux machine that runs Hermes with its API server turned on. The full guide is at [heraldbridge.dev/docs/setup](https://heraldbridge.dev/docs/setup). The short version:
 
 ```bash
 python3 -m venv ~/.herald-relay
-~/.herald-relay/bin/pip install -U herald-bridge      # PyPI: https://pypi.org/project/herald-bridge/
-~/.herald-relay/bin/herald-tunnel setup    # registers this device, writes ~/.hermes config,
-                                           # installs + starts a systemd user unit
-~/.herald-relay/bin/herald-tunnel status   # proves local Hermes → relay → tunnel end to end
+~/.herald-relay/bin/pip install -U herald-bridge
+~/.herald-relay/bin/herald-tunnel setup     # registers this machine, writes config, installs a systemd user unit
+~/.herald-relay/bin/herald-tunnel status    # checks local Hermes, the relay and the tunnel
 ```
 
-A bridge installed anywhere else (Hermes' venv, `pip --user`) moves itself into
-`~/.herald-relay` on `setup` or on its next start (`plugin/herald_relay/migrate.py`).
+Install into `~/.herald-relay`. It is the only place where the Bridge can update itself. A Bridge installed anywhere else moves itself there on `setup` or on its next start.
 
-`setup` is idempotent — re-running keeps the existing device token (pass
-`--new-token` to rotate it), so a reinstall never orphans a token that a
-phone, kiosk, or server-side allowlist already references. User units stop
-at logout unless lingering is on: `sudo loginctl enable-linger $USER`.
+`setup` keeps an existing device token, so you can run it again safely. Pass `--new-token` to replace the token. User units stop at logout unless lingering is on: `sudo loginctl enable-linger $USER`.
 
-`status` also prints the **device-scoped base URL** for this machine:
+## Quickstart from source
 
-```
-http://<relay>:8082/hermes/d/<device_token>
-```
-
-Give that URL to anything that needs to reach *this* Hermes through the
-relay (e.g. Herald's `hermes_url` at `/rtc/connect`). The path form exists
-because callers like `HermesClient` concatenate `base_url + path` and strip
-query strings — a `?device_token=` base cannot survive that, and with two or
-more devices connected the tokenless single-tenant fallback 400s.
-
-Manual alternative (no console script):
-```bash
-hermes config set herald.relay_url https://herald-api.eventhorizonlabs.xyz
-hermes config set herald.device_token <your-token-from-app>
-```
-
-### Flutter app
-1. Open Herald app → tap **Connect** → **Herald Cloud**
-2. Tap **Register Device** — get your device token
-3. Copy the install command shown → run on your Hermes machine
-4. Tap **Send test ping** to verify end-to-end
-
----
-
-## Local Development
+This takes about five minutes. It needs Python 3.11 or newer and git. It does not need a Herald account, a cloud project or a running Hermes.
 
 ```bash
-# Backend
+git clone https://github.com/Mohit-Ak/herald-relay.git
+cd herald-relay
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r backend/requirements.txt -e "plugin[dev]"
+```
+
+Run the tests:
+
+```bash
+(cd backend && python -m pytest -q)     # relay
+(cd plugin && python -m pytest -q)      # Bridge
+python -m pytest -q tests examples      # end to end, and the extension example
+```
+
+Start a relay on your machine. `HERALD_INMEMORY_DB=1` replaces Firestore with a store in memory, so no credentials are needed:
+
+```bash
 cd backend
-uv run uvicorn main:app --reload --port 8082
-
-# Plugin tests (uv-managed env)
-cd plugin && uv run pytest tests/ -q            # 31 tests
-
-# Backend tests (use the backend venv — has firebase-admin etc.)
-cd backend && .venv/bin/python -m pytest tests/ -q   # 15 tests
-
-# E2E test (full pipeline — hermetic, in-memory Firestore, no GCP creds needed)
-# Must run with the backend venv so the spawned relay subprocess has deps:
-backend/.venv/bin/python -m pytest tests/test_e2e.py -v   # 1 test, ~2.3s
+HERALD_INMEMORY_DB=1 uvicorn main:app --port 8082
 ```
 
----
-
-## Deployment (GCE)
-
-Files are deployed to `/opt/herald-relay/` on the GCE VM **`herald-api`**
-(us-central1-a, project `eh-voice-ai`). The VM name is a legacy, immutable host
-id from before the Herald pivot — kept as an opaque identifier because GCE can't
-rename a VM in place. Nothing user-facing exposes it.
+In a second terminal, check it and register a device:
 
 ```bash
-# Deploy updated router
-gcloud compute scp backend/routers/tunnel.py \
-  herald-api:/opt/herald-relay/routers/tunnel.py \
-  --zone us-central1-a --project eh-voice-ai
-
-gcloud compute ssh herald-api --zone us-central1-a --project eh-voice-ai \
-  --command "sudo systemctl restart herald-relay"
+curl http://127.0.0.1:8082/health
+curl -X POST http://127.0.0.1:8082/push/register \
+  -H 'Content-Type: application/json' -d '{"platform": "linux", "plan": "self_hosted"}'
 ```
 
----
+The second command prints a `device_token`. To connect a real Hermes to this relay, follow [Run a local relay against a local Hermes](CONTRIBUTING.md#run-a-local-relay-against-a-local-hermes).
 
-## Tests
+## Configuration
 
-| Suite | Count | Command |
-|-------|-------|---------|
-| Backend tunnel endpoints | 15 | `pytest backend/tests/` |
-| Plugin event classifier | 31 | `pytest plugin/tests/` |
-| E2E full pipeline | 1 | `pytest tests/test_e2e.py` |
-| **Total** | **47** | |
+### Herald Bridge
 
----
+`herald-tunnel setup` writes the `herald:` block of `~/.hermes/config.yaml`:
 
-## Tech Stack
+| Key | Default | Meaning |
+|---|---|---|
+| `relay_url` | `https://herald-api.eventhorizonlabs.xyz` | The relay this machine dials |
+| `device_token` | registered by `setup` | The address of this machine at the relay. Keep it private |
+| `auto_update` | `true` | `false` keeps the installed Bridge version |
+| `hermes_auto_update` | `true` | `false` stops the Bridge from updating Hermes |
 
-- **Backend:** Python 3.11, FastAPI, Firestore, Firebase Admin SDK, FCM
-- **Plugin:** Python 3.11, httpx (SSE), asyncio
-- **Mobile:** Flutter, Riverpod, GoRouter, firebase_messaging, flutter_secure_storage
-- **Infra:** GCE (us-central1), Nginx, systemd, Artifact Registry
+Environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `HERMES_HOME` | Hermes config folder. Default `~/.hermes` |
+| `HERALD_RELAY_URL`, `HERALD_DEVICE_TOKEN` | Used when the `herald:` block is missing |
+| `HERALD_LOCAL_HERMES_URL` | Local Hermes API. Default `http://127.0.0.1:8642` |
+| `HERALD_BRIDGE_AUTO_UPDATE=0` | Turn Bridge updates off |
+| `HERALD_HERMES_AUTO_UPDATE=0` | Turn Hermes updates off |
+| `HERALD_BRIDGE_MIGRATE=0` | Do not move a Bridge installed elsewhere into `~/.herald-relay` |
+| `HERALD_BRIDGE_ROOT` | Use another folder instead of `~/.herald-relay` |
+| `HERALD_FILE_ROOTS` | Folders the app may fetch files from, instead of the home folder |
+| `HERALD_FILE_MAX_MB` | Largest file the app may fetch. Default 200 |
+
+The Bridge reads the local Hermes key from `API_SERVER_KEY` in `~/.hermes/.env`. [plugin/README.md](plugin/README.md) describes updates, file access and the other features.
+
+### Herald Relay
+
+Set these in the environment or in `backend/.env` (see [backend/.env.example](backend/.env.example)):
+
+| Variable | Meaning |
+|---|---|
+| `HERALD_INMEMORY_DB=1` | Keep all records in memory. For development and tests |
+| `GCP_PROJECT_ID` | Firestore project when the in-memory store is off. Uses Application Default Credentials |
+| `FCM_PROJECT_ID` | Firebase project for push. Unset: pushes are logged, not sent |
+| `HERALD_RELAY_URL` | Public URL of this relay. Unset: taken from the request |
+| `HERALD_REQUIRE_AGENT_KEY` | `0` lets proxied requests through without an agent key. Default: required |
+| `HERALD_RELAY_OPS_TOKEN` | Turns on the operator routes under `/relay/plugin/`. Unset: they answer 404 |
+| `HERALD_PLUGIN_MANIFEST` | Path of the signed release manifest. Default `backend/release/plugin-manifest.json` |
+| `MIN_PLUGIN_VERSION` | Overrides the manifest's oldest supported Bridge version |
+| `HERALD_EDGE_URL`, `HERALD_EDGE_SERVICE_KEY` | Use the edge relay for machines with no tunnel here |
+| `HERALD_TUNNEL_MAX_STREAM_S` | Recycle a tunnel stream after this many seconds. Default 300 |
+| `ENCRYPTION_KEY` | Fernet key for the API keys that the billing routes store |
+
+## Supported Hermes versions
+
+The Bridge is developed and tested against Hermes Agent 0.23. It needs the `api_server` platform with `API_SERVER_KEY` set. No minimum version is enforced in code.
+
+Each feature that depends on newer Hermes code checks for it at run time. On an older Hermes that feature answers "unsupported" or 404, and the rest keeps working. From 0.9.0 the Bridge can also keep Hermes on a release that Herald has tested; see [plugin/README.md](plugin/README.md#herald-bridge-keeps-hermes-updated-090).
+
+## Security model
+
+- **Outbound only.** The Bridge opens connections to the relay. The computer needs no open port and no public address.
+- **The device token is an address.** Anyone who holds it can reach the relay routes for that machine, so treat it as a secret. It is not enough to use the agent.
+- **The agent key is the credential.** The relay refuses a proxied request that carries no agent key. It does not judge the key. Local Hermes does, and each Hermes profile has its own key.
+- **Bridge routes check the key themselves.** Paths under `/_herald/` are answered by the Bridge. Each one first presents the caller's key to local Hermes for the profile named in the path.
+- **The relay sees traffic.** TLS ends at the relay, so whoever runs the relay can read requests and responses that pass through it. The exception is secure entry: a password typed in the app is encrypted on the phone to a key that exists only on your computer.
+- **Updates are signed offline.** The Bridge installs only a release named in a manifest signed with an Ed25519 key that the relay never holds. A relay that is taken over can withhold an update. It cannot make a machine install one.
+
+[ARCHITECTURE.md](ARCHITECTURE.md#authentication) explains each point. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## How this relates to the Herald app
+
+| Part | Where | Source |
+|---|---|---|
+| Herald Bridge, Herald Relay, edge relay | this repository | open |
+| Herald app (Android, iPhone) | [heraldbridge.dev](https://heraldbridge.dev) | closed |
+| Herald backend (voice calls, accounts, Herald Cloud agents) | hosted by Herald | closed |
+
+The Herald app uses the relay that Herald hosts. A relay you run yourself is useful for development and for clients you write. This repository does not include a way to point the published app at another relay.
+
+Some commits and comments refer to `herald#123` or `Mohit-Ak/herald#123`. Those are issues in the private Herald repository. Ask in an issue here if you need the context.
+
+## Repository layout
+
+```
+backend/     Herald Relay (FastAPI): tunnel, proxy, push, release manifest
+plugin/      Herald Bridge (Python package herald_relay, command herald-tunnel)
+edge/        Edge relay (Cloudflare Worker) and its live probes
+tests/       End-to-end tests: relay + Bridge + a mock Hermes
+examples/    A worked extension example with its test
+scripts/     Release tooling (build, sign, publish the manifest)
+packaging/   Placeholder package that holds the old PyPI name hermes-herald
+infra/       Dockerfile for the relay, sample systemd unit
+website/     An older documentation site. Current docs are at heraldbridge.dev
+docs/        Guides for contributors
+```
+
+Older installs can show `hermes-herald` in Python package metadata. That is the old distribution name. The package on PyPI is `herald-bridge`.
+
+## Contributing
+
+Bug reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). To add a route or a plugin hook, read [docs/EXTENDING.md](docs/EXTENDING.md). Releases are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Help
+
+- App problems, voice calls and missed notifications: use **Menu → Report a problem** in the Herald app, or the [support page](https://heraldbridge.dev/docs/support).
+- Bridge or relay bugs: open an [issue](https://github.com/Mohit-Ak/herald-relay/issues). Do not include pairing links, device tokens, keys or private transcripts.
+- Security problems: see [SECURITY.md](SECURITY.md). Do not open a public issue.
+
+## License
+
+This repository does not have a license file yet. Until the maintainer adds one, the default copyright rules apply: you may read and fork the code on GitHub, but you have no explicit permission to use, change or redistribute it.

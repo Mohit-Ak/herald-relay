@@ -92,6 +92,7 @@ _reads = asyncio.Semaphore(4)
 
 
 def matches(path: str) -> bool:
+    """True when *path* (query string ignored) is one of this module's routes."""
     return _ROUTE.match((path or "").split("?", 1)[0]) is not None
 
 
@@ -100,6 +101,7 @@ def _err(status: int, code: str, message: str, **extra) -> tuple[int, dict]:
 
 
 class Refused(Exception):
+    """A file request we will not serve; ``answer`` is the ``(status, body)`` to return."""
     def __init__(self, status: int, code: str, message: str, **extra):
         super().__init__(code)
         self.answer = _err(status, code, message, **extra)
@@ -364,6 +366,11 @@ async def _document_poster(file, st: os.stat_result, head: bytes, width: int):
 
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  hermes_home: Path, hermes_python=None) -> tuple[int, dict]:
+    """Serve file info, one piece of a file, a poster or a shrunk picture.
+
+    Returns ``(status, json_body)``. Requires the profile's API key, and the
+    path must pass the read rules in the module docstring.
+    """
     bare, _, query = (path or "").partition("?")
     m = _ROUTE.match(bare)
     if m is None:
