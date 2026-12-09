@@ -90,12 +90,13 @@ plain card, so never send the same card twice.
 - `copy.text` a draft or text the user will copy or forward; needs title, text
 - `decision.choices` 2-6 options to pick from, each with a one-line trade-off; needs question, options
 - `decision.compare` 2-4 options side by side on the same rows; needs title, options, rows
-- `decision.confirm` about to do something that needs an explicit OK; needs action, confirm_label
+- `decision.confirm` about to do something that needs an explicit OK (set destructive: true when it deletes or can't be undone); needs action, confirm_label
 - `decision.proscons` pros and cons of one option; needs option, pros, cons
 - `task.checklist` a checklist with ticks; needs title, items
 - `task.done` what you finished: summary, changes, links, next step; needs title, summary
 - `task.failed` something failed: what, why, retry or alternative; needs title, error
 - `task.progress` a long task's steps, step N of M; needs title, steps
+- `task.result` a completed or failed task with exactly one safe next action; needs title, summary, status, action
 - `task.subagents` several agents working in parallel and their state; needs title, agents
 
 **Your machine** (references/system.md)
@@ -348,7 +349,7 @@ Fields:
 
 ## decision.confirm (Confirm action)
 
-Use for about to do something that needs an explicit OK.
+Use for about to do something that needs an explicit OK (set destructive: true when it deletes or can't be undone).
 
 Fields:
 
@@ -359,9 +360,10 @@ Fields:
   - label*: text ≤40
   - value*: text ≤80
 - cancel_label: text ≤50
+- destructive: boolean
 
 ```herald-ui
-{"template":"decision.confirm@1","speech":"About to Delete 14 Docker images. Should I go ahead?","data":{"action":"Delete 14 Docker images","detail":"They are not used by any container. This can't be undone.","impact":[{"label":"Space freed","value":"29 GB"},{"label":"Containers affected","value":"None"}],"confirm_label":"Delete the 14 images","cancel_label":"Keep them"}}
+{"template":"decision.confirm@1","speech":"About to Delete 14 Docker images. Should I go ahead?","data":{"action":"Delete 14 Docker images","detail":"They are not used by any container. This can't be undone.","impact":[{"label":"Space freed","value":"29 GB"},{"label":"Containers affected","value":"None"}],"confirm_label":"Delete the 14 images","cancel_label":"Keep them","destructive":true}}
 ```
 
 ## decision.proscons (Pros and cons)
@@ -448,6 +450,24 @@ Fields:
 
 ```herald-ui
 {"template":"task.progress@1","speech":"Release 2.4 is on step 2 of 4.","data":{"title":"Release 2.4","step":2,"total":4,"percent":45,"eta":"6 min","steps":[{"title":"Run tests","status":"done","detail":"412 passed"},{"title":"Build the app","status":"running","detail":"Android, release"}]}}
+```
+
+## task.result (Task result)
+
+Use for a completed or failed task with exactly one safe next action.
+
+Fields:
+
+- title*: text ≤80
+- summary*: text ≤240
+- status*: one of done|failed
+- action*: object
+  - label*: text ≤48
+  - url: text ≤500
+- detail: text ≤200
+
+```herald-ui
+{"template":"task.result@1","speech":"Tests finished: All 40 checks passed.","data":{"title":"Tests finished","summary":"All 40 checks passed.","status":"done","action":{"label":"Open report","url":"https://example.com/report"},"detail":"Results are ready to review."}}
 ```
 
 ## task.subagents (Sub-agents)
