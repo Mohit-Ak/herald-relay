@@ -14,6 +14,7 @@ from pathlib import Path
 
 
 def supported() -> bool:
+    """True when this Hermes can provision profiles and serves them on one gateway."""
     from hermes_cli.profile_provision import ProfileCreateRequest, provision_profile  # noqa: F401
     from hermes_cli.config import load_config
     config = load_config()
@@ -52,6 +53,7 @@ def _clone_parts():
 
 
 def profile_names() -> list[str]:
+    """Names of existing profiles (at most 100), including ``default``."""
     try:
         from hermes_cli.profiles import list_profiles
         names = {getattr(p, 'name', '') for p in list_profiles(lazy_skill_count=True)}
@@ -75,6 +77,7 @@ def can_skip_bundled() -> bool:
 
 
 def probe() -> dict:
+    """What this Hermes supports for profile creation."""
     if not supported():
         return {'supported': False}
     clone = _clone_parts() is not None
@@ -107,6 +110,7 @@ def env_lines(base: str, source: str | None, share_keys: bool) -> str:
 
 
 def create(data: dict) -> dict:
+    """Create one named profile from a validated request and return its details."""
     if not supported():
         raise ValueError('This Hermes does not serve named agents on one gateway.')
     from hermes_cli.profile_provision import ProfileCreateRequest, provision_profile

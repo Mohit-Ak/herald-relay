@@ -95,6 +95,7 @@ def _spawn_forget(home: Path, handle: str, after: int) -> None:
 
 def request(home: Path, kind: str, origin: str, username: str, label: str, hermes_cmd: list[str],
             *, seen_timeout: float = secure_entry.SEEN_TIMEOUT_S, wait=secure_entry.wait_answer) -> dict:
+    """Ask the user for one secret, wait for the answer, store it in the vault. Returns a handle, never the secret."""
     if kind != "password":
         # A code has to be typed into the page by Hermes itself; the stock api_server has no
         # way to take one from outside its process yet (see the contract doc).
@@ -147,6 +148,7 @@ def request(home: Path, kind: str, origin: str, username: str, label: str, herme
 
 
 def forget(home: Path, handle: str, after: float, hermes_cmd: list[str], sleep=time.sleep) -> dict:
+    """Remove one stored login from the vault, optionally after a delay."""
     if after > 0:
         sleep(after)
     res = _store(home, {"op": "remove", "handle": handle}, hermes_cmd)
@@ -158,6 +160,7 @@ def forget(home: Path, handle: str, after: float, hermes_cmd: list[str], sleep=t
 
 
 def add_parser(sub) -> None:
+    """Add the ``secret`` subcommand to the ``herald-tunnel`` parser."""
     p = sub.add_parser("secret", help="ask the user for one password in the Herald app")
     p.add_argument("action", choices=["request", "forget"])
     p.add_argument("--kind", default="password", choices=list(secure_entry.KINDS))
@@ -171,6 +174,7 @@ def add_parser(sub) -> None:
 
 
 def cmd_secret(args: argparse.Namespace) -> int:
+    """``herald-tunnel secret request|forget``."""
     from . import tunnel_cli  # noqa: PLC0415
     home = Path(args.home) if args.home else tunnel_cli.HERMES_HOME
     cmd = tunnel_cli._hermes_command()

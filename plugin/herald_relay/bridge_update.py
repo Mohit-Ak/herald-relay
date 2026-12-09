@@ -114,6 +114,7 @@ def current_version() -> str:
 
 
 def vtuple(v: str) -> tuple[int, ...]:
+    """Parse the numeric part of a version (``"0.9.10rc1"`` -> ``(0, 9, 10)``). Raises ValueError."""
     m = re.match(r"^(\d+(?:\.\d+)*)", (v or "").strip())
     if not m:
         raise ValueError(f"not a version: {v!r}")
@@ -243,10 +244,12 @@ def rollout_bucket(device_token: str, version: str) -> int:
 
 
 def in_rollout(device_token: str, manifest: dict) -> bool:
+    """True when this machine is inside the manifest's ``rollout_percent`` slice."""
     return rollout_bucket(device_token, manifest["version"]) < int(manifest.get("rollout_percent", 100))
 
 
 def opted_out(cfg: Optional[dict] = None) -> bool:
+    """True when automatic updates are turned off (``HERALD_BRIDGE_AUTO_UPDATE`` or ``auto_update``)."""
     env = os.environ.get("HERALD_BRIDGE_AUTO_UPDATE", "").strip().lower()
     if env in ("0", "false", "no", "off"):
         return True
@@ -258,16 +261,22 @@ def opted_out(cfg: Optional[dict] = None) -> bool:
 
 @dataclass(frozen=True)
 class Layout:
+    """Where Herald Bridge is installed: the stable path and the per-version venvs."""
     root: Path      # the stable path every launcher uses, e.g. ~/.herald-relay
     versions: Path  # one venv per installed version, e.g. ~/.herald-relay-versions
 
     @property
     def bin(self) -> Path:
+        """The ``herald-tunnel`` launcher under the stable path."""
         return self.root / "bin" / "herald-tunnel"
 
     @classmethod
     def detect(cls, prefix: Optional[str] = None, *, home: Optional[Path] = None,
                in_venv: Optional[bool] = None) -> Optional["Layout"]:
+        """The layout this process runs from, or ``None`` when Herald does not own it.
+
+        Owned means ``~/.herald-relay``, ``~/.herald/venv`` or ``HERALD_BRIDGE_ROOT``.
+        """
         if in_venv is None:
             in_venv = sys.prefix != sys.base_prefix
         if not in_venv:
@@ -462,15 +471,18 @@ def prune(layout: Layout, keep: set[Path]) -> None:
 # ── state across restarts ────────────────────────────────────────────────────
 
 def state_path() -> Path:
+    """The file that carries update state across restarts."""
     home = Path(os.getenv("HERMES_HOME", Path.home() / ".hermes"))
     return home / "herald" / "bridge-update.json"
 
 
 def request_path() -> Path:
+    """The file ``herald-tunnel update`` touches to ask the running tunnel for an update."""
     return state_path().with_name("bridge-update.request")
 
 
 def load_state(path: Optional[Path] = None) -> dict:
+    """Read the state file; ``{}`` when missing or unreadable."""
     try:
         d = json.loads((path or state_path()).read_text())
         return d if isinstance(d, dict) else {}
@@ -479,6 +491,7 @@ def load_state(path: Optional[Path] = None) -> dict:
 
 
 def save_state(st: dict, path: Optional[Path] = None) -> None:
+    """Write the state file atomically."""
     p = path or state_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
@@ -487,6 +500,7 @@ def save_state(st: dict, path: Optional[Path] = None) -> None:
 
 
 def rollback(layout: Layout, st: dict, reason: str, *, path: Optional[Path] = None) -> bool:
+    """Point the stable path back at the previous version and mark the new one bad. False when there is nothing to go back to."""
     p = st.get("pending") or {}
     prev = p.get("from_path")
     if not prev or not Path(prev).is_dir():
@@ -529,6 +543,7 @@ def on_boot(layout: Optional[Layout], *, path: Optional[Path] = None,
 
 
 def exec_restart(layout: Layout) -> None:  # pragma: no cover - replaces the process
+    """Replace this process with ``herald-tunnel run`` from the stable path."""
     for h in logging.getLogger().handlers:
         try:
             h.flush()
@@ -596,6 +611,7 @@ class BridgeUpdater:
     # -- what the app and the relay see ---------------------------------------
 
     def availability(self) -> tuple[bool, str]:
+        """``(can_update, reason)``; reason is ``disabled`` or ``not_managed`` when it cannot."""
         if opted_out(self.cfg):
             return False, "disabled"
         if self.layout is None and not self.migration:
@@ -605,6 +621,7 @@ class BridgeUpdater:
         return True, ""
 
     def status(self) -> dict:
+        """What the app and the relay are told about this machine's update state."""
         ok, reason = self.availability()
         return {
             "version": current_version(),
@@ -651,6 +668,7 @@ class BridgeUpdater:
             pass
 
     def commit(self) -> None:
+        """The new version registered with the relay: end probation and prune old venvs."""
         st = load_state(self.state_file)
         p = st.pop("pending", None)
         self.probation = False
@@ -670,6 +688,7 @@ class BridgeUpdater:
     # -- the loop ---------------------------------------------------------------
 
     async def run_forever(self) -> None:
+        """The update loop: check on start, on a jittered schedule, and when asked."""
         self._wake = asyncio.Event()
         ok, reason = self.availability()
         if not ok:

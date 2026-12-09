@@ -12,6 +12,7 @@ import uuid
 
 
 def run(job: dict) -> dict:
+    """Probe for, or create, a branch of one Herald API conversation that ends before a given message."""
     try:
         from persistence_assembly import open_persistence, profile_scope
         from persistence.conversation.sessions import NewSession, SessionLineageKind
@@ -56,6 +57,7 @@ def run(job: dict) -> dict:
 
 
 def main() -> None:
+    """Read one JSON job from stdin, run it, print one JSON line."""
     try:
         result = run(json.load(sys.stdin))
     except Exception:

@@ -48,11 +48,13 @@ RELEASE_GRACE_S = 45.0
 
 
 def say(line: str) -> None:
+    """Print one line to stdout and flush it."""
     sys.stdout.write(line + "\n")
     sys.stdout.flush()
 
 
 def status(start: bool = False) -> int:
+    """Print the Bot Screen's state as one JSON line; with *start*, try to start it first."""
     try:
         from tools.bot_desktop import runtime
     except Exception:  # noqa: BLE001
@@ -140,6 +142,7 @@ def setup() -> int:
 
 
 async def run(job: dict) -> int:
+    """Join the screen's private socket to an outbound WebSocket on the relay for one viewing."""
     try:
         import aiohttp
         from hermes_constants import get_hermes_home
@@ -258,6 +261,7 @@ async def run(job: dict) -> int:
 
 
 def main() -> int:
+    """Read one JSON job from stdin and run it. Returns the exit code."""
     try:
         job = json.loads(sys.stdin.read())
     except ValueError:

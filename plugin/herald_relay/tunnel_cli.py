@@ -211,6 +211,7 @@ def _register_device(relay_url: str, label: str) -> str:
 # ── commands ─────────────────────────────────────────────────────────────────
 
 def cmd_setup(args: argparse.Namespace) -> int:
+    """``herald-tunnel setup``: register this machine, write config, install skills and the service."""
     relay_url = (args.relay_url or _read_yaml_config().get("relay_url")
                  or DEFAULT_RELAY).rstrip("/")
 
@@ -315,6 +316,7 @@ def _self_exec() -> str:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    """``herald-tunnel run``: hold the tunnel in the foreground until stopped."""
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = _read_yaml_config()
@@ -542,6 +544,7 @@ def _install_skills() -> None:
 
 
 def cmd_skills(args: argparse.Namespace) -> int:
+    """``herald-tunnel skills``: rewrite the Herald skills in every profile."""
     _install_skills()
     return 0
 
@@ -664,6 +667,7 @@ def _hermes_command() -> list[str]:
 
 
 def cmd_passwords(args: argparse.Namespace) -> int:
+    """``herald-tunnel passwords``: import or count vault logins with Hermes' interpreter."""
     cmd = _hermes_command()
     if not cmd:
         print(json.dumps({"error": "hermes_not_found"}))
@@ -688,6 +692,7 @@ def cmd_passwords(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    """Parse the command line and run one subcommand. Returns the exit code."""
     parser = argparse.ArgumentParser(
         prog="herald-tunnel",
         description="Connect a self-hosted Hermes to the Herald cloud relay.",

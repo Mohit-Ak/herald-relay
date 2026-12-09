@@ -49,6 +49,7 @@ _mints: dict[str, list] = {}
 
 
 def matches(path: str) -> bool:
+    """True when *path* (query string ignored) is one of this module's routes."""
     return _ROUTE.match((path or "").split("?", 1)[0]) is not None
 
 
@@ -202,6 +203,10 @@ def _reap(key: str) -> list:
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  relay_url: str, device_token: str, hermes_home: Path,
                  hermes_python) -> tuple[int, dict]:
+    """Report, start or set up the Bot Screen, or open one viewing link.
+
+    Returns ``(status, json_body)``. Requires the profile's API key.
+    """
     m = _ROUTE.match((path or "").split("?", 1)[0])
     if m is None:
         return _err(404, "not_found", "Not found.")

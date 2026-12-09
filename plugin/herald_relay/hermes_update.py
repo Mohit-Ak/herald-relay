@@ -109,11 +109,13 @@ def pin_from(manifest: dict) -> Optional[dict]:
 
 
 def in_rollout(device_token: str, pin: dict) -> bool:
+    """True when this machine is inside the Hermes pin's ``rollout_percent`` slice."""
     h = hashlib.sha256(f"{device_token}:hermes:{pin['version']}".encode()).hexdigest()
     return int(h[:8], 16) % 100 < pin["rollout_percent"]
 
 
 def opted_out(cfg: Optional[dict] = None) -> bool:
+    """True when Hermes updates are turned off (``HERALD_HERMES_AUTO_UPDATE`` or ``hermes_auto_update``)."""
     if os.environ.get("HERALD_HERMES_AUTO_UPDATE", "").strip().lower() in _OFF:
         return True
     v = (cfg or {}).get("hermes_auto_update")
@@ -158,9 +160,11 @@ class Box:
     run: Runner = _run
 
     def git(self, *args: str, timeout: float = 120) -> subprocess.CompletedProcess:
+        """Run git in the Hermes checkout."""
         return self.run(["git", "-C", str(self.root), *args], timeout=timeout)
 
     def head(self) -> str:
+        """The commit the Hermes checkout is on."""
         return self.git("rev-parse", "HEAD").stdout.strip()
 
     def ref(self) -> Optional[str]:
@@ -269,10 +273,12 @@ def stage(box: Box, pin: dict, stage_root: Path) -> None:
 # ── state across restarts ────────────────────────────────────────────────────
 
 def state_path(hermes_home: Path) -> Path:
+    """The file that carries Hermes update state across restarts."""
     return hermes_home / "herald" / "hermes-update.json"
 
 
 def load_state(p: Path) -> dict:
+    """Read the state file; ``{}`` when missing or unreadable."""
     try:
         d = json.loads(p.read_text())
         return d if isinstance(d, dict) else {}
@@ -281,6 +287,7 @@ def load_state(p: Path) -> dict:
 
 
 def save_state(p: Path, st: dict) -> None:
+    """Write the state file atomically."""
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(st, indent=1, sort_keys=True))
@@ -344,6 +351,7 @@ class HermesUpdater:
     # -- what the relay and the app see ---------------------------------------
 
     def enabled(self) -> tuple[bool, str]:
+        """``(enabled, reason)``; reason is ``disabled`` or ``cloud_managed`` when off."""
         if opted_out(self.cfg):
             return False, "disabled"
         if self.cloud:
@@ -351,6 +359,7 @@ class HermesUpdater:
         return True, ""
 
     def status(self) -> dict:
+        """What the relay and the app are told about Hermes updates on this machine."""
         ok, why = self.enabled()
         st = load_state(self.state_file)
         return {"enabled": ok, "state": self.state if ok else why,
@@ -369,6 +378,7 @@ class HermesUpdater:
     # -- the loop ---------------------------------------------------------------
 
     async def run_forever(self) -> None:
+        """The update loop: resume an interrupted update, then check on a jittered schedule or when asked."""
         self._wake = asyncio.Event()
         await self.resume()
         deadline = time.monotonic() + FIRST_CHECK_S + random.uniform(0, 600)
@@ -385,6 +395,7 @@ class HermesUpdater:
             deadline = time.monotonic() + CHECK_EVERY_S + random.uniform(-JITTER_S, JITTER_S)
 
     async def check_and_apply(self, *, force: bool = False) -> str:
+        """Run one check and, when safe, one update. Returns a short result code; never raises for a skip."""
         if self._running:
             return "busy"
         self._running = True
@@ -540,6 +551,7 @@ class HermesUpdater:
         return None
 
     async def gateway_idle(self) -> bool:
+        """True when the gateway reports no active agent, API run or delegation. Unknown counts as busy."""
         if self.busy():
             return False
         auth = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
@@ -557,6 +569,7 @@ class HermesUpdater:
             return False  # can't tell: treat as busy
 
     async def wait_idle(self) -> None:
+        """Wait until the gateway has been idle for ``IDLE_FOR_S``; raise ``Skip`` when it never is."""
         quiet_since: Optional[float] = None
         give_up = time.monotonic() + IDLE_GIVE_UP_S
         while True:

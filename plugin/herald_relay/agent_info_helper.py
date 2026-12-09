@@ -54,18 +54,21 @@ def _hermes_on_path() -> None:
 
 
 def say(obj: dict) -> int:
+    """Print one JSON line and return exit code 0."""
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
     return 0
 
 
 def soul() -> dict:
+    """The profile's ``SOUL.md`` as Hermes loads it."""
     from agent.prompt_builder import load_soul_md
     text = load_soul_md()
     return {"soul": text if isinstance(text, str) and text.strip() else None}
 
 
 def skills() -> dict:
+    """The profile's skills as Hermes finds them, passing only the arguments this Hermes accepts."""
     from tools import skills_tool
     find = skills_tool.find_all_skills
     params = inspect.signature(find).parameters
@@ -85,6 +88,7 @@ def skills() -> dict:
 
 
 def main() -> int:
+    """Read one JSON job from stdin, run it, print one JSON line."""
     try:
         job = json.loads(sys.stdin.read() or "{}")
     except ValueError:

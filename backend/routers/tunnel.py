@@ -147,6 +147,7 @@ def is_plugin_connected(device_token: str) -> bool:
 
 
 def plugin_connected_count() -> int:
+    """Number of machines holding an SSE tunnel on this instance."""
     return len(_plugin_queues)
 
 
@@ -191,6 +192,7 @@ async def forward_http(
 
 
 class HttpResponseRequest(BaseModel):
+    """Body of ``POST /tunnel/http_response``: the plugin's answer to one forwarded request."""
     device_token: str
     request_id: str
     status: int = 200
@@ -290,6 +292,7 @@ async def open_stream(
 # ---------------------------------------------------------------------------
 
 class TunnelConnectRequest(BaseModel):
+    """Body of ``POST /tunnel/connect``: who the plugin is and what it runs."""
     device_token: str
     agent_card: dict          # AgentCard JSON
     hermes_version: str = "unknown"
@@ -301,6 +304,7 @@ class TunnelConnectRequest(BaseModel):
 
 
 class TunnelUpdateRequest(BaseModel):
+    """Body of ``POST /tunnel/update``: one classified Hermes event."""
     device_token: str
     run_id: str
     seq: int                  # sequence number for ordering
@@ -311,6 +315,7 @@ class TunnelUpdateRequest(BaseModel):
 
 
 class A2ATask(BaseModel):
+    """A task the cloud hands to a machine's agent."""
     task_id: str              # uuid
     device_token: str
     run_id: Optional[str] = None
@@ -961,6 +966,7 @@ async def monitor_run(device_token: str, run_id: str):
 # ---------------------------------------------------------------------------
 
 class DispatchRequest(BaseModel):
+    """Body of ``POST /tunnel/dispatch``."""
     device_token: str
     task: A2ATask
 
@@ -970,6 +976,7 @@ class DispatchRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 class ApprovalRequest(BaseModel):
+    """Body of ``POST /tunnel/approval``: the user's answer to a QUESTION."""
     device_token: str
     run_id: str
     approved: bool

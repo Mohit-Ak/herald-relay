@@ -11,6 +11,7 @@ import sys
 
 
 def run(job: dict) -> dict:
+    """List the model choices of one profile, or set its default model, with Hermes' own picker code."""
     try:
         from hermes_cli.config import load_config
         from hermes_cli.config_backend import ConfigLockedError
@@ -60,6 +61,7 @@ def run(job: dict) -> dict:
 
 
 def main() -> None:
+    """Read one JSON job from stdin, run it, print one JSON line."""
     try:
         result = run(json.load(sys.stdin))
     except Exception:

@@ -63,6 +63,7 @@ SOURCE = "herald-relay"
 
 
 def matches(path: str) -> bool:
+    """True when *path* (query string ignored) is one of this module's routes."""
     return _ROUTE.match((path or "").split("?", 1)[0]) is not None
 
 
@@ -120,6 +121,7 @@ async def _from_hermes(py, home: Path, op: str) -> dict | None:
 # ── last resort: the files themselves ───────────────────────────────────────
 
 def soul_from_disk(home: Path) -> str | None:
+    """Read ``SOUL.md`` from a profile home (size-capped); ``None`` when absent or empty."""
     p = home / "SOUL.md"
     try:
         with open(p, "rb") as f:
@@ -202,6 +204,12 @@ async def _caller_owns(hermes_url: str, prefix: str, auth: str) -> bool:
 
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  hermes_home: Path, hermes_python) -> tuple[int, dict | list]:
+    """Answer ``/api/soul`` or ``/v1/skills`` for one profile.
+
+    Asks local Hermes first and passes a working answer through. Otherwise
+    checks the caller's key, then builds the answer with Hermes' own
+    loaders, falling back to the files on disk.
+    """
     m = _ROUTE.match((path or "").split("?", 1)[0])
     if m is None:
         return 404, {"error": "not_found", "message": "Not found."}

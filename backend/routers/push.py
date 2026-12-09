@@ -31,6 +31,7 @@ def is_valid_fcm_token(token: Optional[str]) -> bool:
 
 
 class RegisterRequest(BaseModel):
+    """Body of ``POST /push/register``."""
     device_token: Optional[str] = None  # None = create new
     # OPTIONAL on purpose. The Flutter connect screen registers BEFORE it has
     # an FCM token (and self-hosted users may never enable push at all), so
@@ -45,6 +46,7 @@ class RegisterRequest(BaseModel):
 
 
 class PushSendRequest(BaseModel):
+    """Body of ``POST /push/send``."""
     device_token: str
     message: str
     urgency: str = "low"  # low | high
@@ -77,6 +79,12 @@ def _relay_base(request: Request) -> str:
 
 @router.post("/register")
 async def register_device(req: RegisterRequest, request: Request):
+    """Register a device, or refresh an existing one.
+
+    Creates a device token when none is sent. Returns the token and the
+    relay URL the client should use. A missing or implausible FCM token
+    never replaces a stored one.
+    """
     db = get_db()
     token = req.device_token or str(uuid.uuid4())
     now = time.time()
@@ -132,6 +140,7 @@ async def register_device(req: RegisterRequest, request: Request):
 
 @router.post("/send")
 async def send_push(req: PushSendRequest):
+    """Send one FCM notification to a registered device (logged only when ``FCM_PROJECT_ID`` is unset)."""
     db = get_db()
     doc = db.collection("devices").document(req.device_token).get()
     if not doc.exists:

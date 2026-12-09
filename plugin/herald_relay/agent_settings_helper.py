@@ -119,6 +119,7 @@ def _description(home: Path) -> dict:
 
 
 def run(job: dict) -> dict:
+    """Read or change one profile's settings (persona, description, picture, skills, toolsets, MCP servers) or delete it, with Hermes' own code."""
     root = _root()
     profile = job['profile']
     home = _home(root, profile)

@@ -50,6 +50,7 @@ _MESSAGES = {
 
 
 def matches(path: str) -> bool:
+    """True when *path* (query string ignored) is one of this module's routes."""
     return _ROUTE.match((path or "").split("?", 1)[0]) is not None
 
 
@@ -87,6 +88,12 @@ def _public(res: dict) -> dict:
 
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  hermes_home: Path, hermes_python) -> tuple[int, dict]:
+    """Answer one app request for this door.
+
+    Returns ``(status, json_body)``. The caller must present the API key of
+    the profile named in the path; it is checked against local Hermes before
+    anything else is read or done.
+    """
     m = _ROUTE.match((path or "").split("?", 1)[0])
     if m is None:
         return _err(404, "not_found", "Not found.")

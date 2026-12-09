@@ -24,6 +24,7 @@ _HELPER = Path(__file__).with_name("context_helper.py")
 
 
 def matches(path: str) -> bool:
+    """True when *path* (query string ignored) is one of this module's routes."""
     return _ROUTE.fullmatch((path or "").split("?", 1)[0]) is not None
 
 
@@ -61,6 +62,12 @@ async def _run(argv: list[str], home: Path, session_id: str) -> dict:
 
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  hermes_home: Path, hermes_python) -> tuple[int, dict]:
+    """Answer one app request for this door.
+
+    Returns ``(status, json_body)``. The caller must present the API key of
+    the profile named in the path; it is checked against local Hermes before
+    anything else is read or done.
+    """
     match = _ROUTE.fullmatch((path or "").split("?", 1)[0])
     if match is None:
         return 404, {"error": "not_found"}

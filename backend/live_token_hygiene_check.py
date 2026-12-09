@@ -15,6 +15,7 @@ REAL = "z" * 152
 
 
 def post(path, body):
+    """POST *body* as JSON to the relay; return ``(status, parsed_or_text)``."""
     req = urllib.request.Request(
         RELAY + path,
         data=json.dumps(body).encode(),

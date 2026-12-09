@@ -25,6 +25,7 @@ def _id_type(identifier: str) -> str:
 
 
 def main() -> int:
+    """Read one JSON job from stdin; add or remove one login; print one JSON line without the secret."""
     try:
         job = json.loads(sys.stdin.read() or "{}")
     except ValueError:

@@ -39,6 +39,7 @@ _FORWARD = ("authorization", "accept", "content-type", "last-event-id")
 
 
 class EdgeTunnel:
+    """One outbound WebSocket to the edge relay that answers relayed requests against local Hermes."""
     def __init__(self, edge_url: str, device_token: str, hermes_url: str,
                  hermes_key: str = "") -> None:
         self.edge_url = edge_url.rstrip("/")
@@ -59,6 +60,7 @@ class EdgeTunnel:
 
     # ------------------------------------------------------------------ public
     async def run_forever(self) -> None:
+        """Connect and serve until ``stop()``; reconnect with jittered backoff."""
         attempt = 0
         async with aiohttp.ClientSession() as http:
             self._http = http
@@ -80,6 +82,7 @@ class EdgeTunnel:
                 await asyncio.sleep(delay)
 
     async def stop(self) -> None:
+        """Stop reconnecting and cancel requests in flight."""
         self._stop.set()
         for t in list(self._inflight.values()):
             t.cancel()

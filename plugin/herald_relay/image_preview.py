@@ -46,6 +46,7 @@ def sniff(data: bytes) -> str | None:
 
 
 class PreviewError(Exception):
+    """A picture that cannot be shrunk; carries an error code and an HTTP status."""
     def __init__(self, code: str, status: int):
         super().__init__(code)
         self.code = code
@@ -92,6 +93,7 @@ def reencode(data: bytes, width: int) -> tuple[bytes, int, int]:
 
 
 def answer(data: bytes, width: int) -> dict:
+    """Shrink *data* to at most *width* pixels and return the JSON answer (WebP, base64)."""
     body, w, h = reencode(data, width)
     return {"mime": "image/webp", "b64": base64.b64encode(body).decode("ascii"),
             "width": w, "height": h}

@@ -25,6 +25,7 @@ _ROUTE = re.compile(
 
 
 def matches(path: str) -> bool:
+    """True when *path* (query string ignored) is one of this module's routes."""
     return _ROUTE.match((path or "").split("?", 1)[0]) is not None
 
 
@@ -36,6 +37,11 @@ def _unmanaged_status() -> dict:
 
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
                  updater) -> tuple[int, dict]:
+    """Report this machine's Herald Bridge update state, or start an update.
+
+    Returns ``(status, json_body)``. Requires the profile's API key. A valid
+    request always answers 200 so the app can read the state.
+    """
     m = _ROUTE.match((path or "").split("?", 1)[0])
     if not m:
         return 404, {"error": "not_found", "message": "Not found."}

@@ -31,10 +31,12 @@ MAX_TEXT = 2000
 
 
 def entry_id(text: str) -> str:
+    """Stable id of a memory entry: a short hash of its text."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def is_herald(text: str) -> bool:
+    """True for Herald's own memory entry, which can be read but not changed here."""
     return text.strip().startswith(HERALD_PREFIX)
 
 
@@ -74,6 +76,7 @@ def _entries(store, target: str) -> list[str]:
 
 
 def listing(store) -> dict:
+    """Both memory stores with their limits, usage and entries."""
     out = {"version": VERSION, "stores": {}}
     for t in TARGETS:
         entries = _entries(store, t)
@@ -96,6 +99,7 @@ def _edit(store, method: str, target: str, entry: str, text: str | None) -> dict
 
 
 def run(job: dict) -> dict:
+    """Run one ``list``, ``replace`` or ``remove`` job through Hermes' MemoryStore."""
     mt = _import_memory()
     if _hosted_off():
         return {"error": "memory_unavailable"}
@@ -158,6 +162,7 @@ def run(job: dict) -> dict:
 
 
 def main() -> int:
+    """Read one JSON job from stdin, run it, print one JSON line."""
     try:
         job = json.loads(sys.stdin.read() or "{}")
     except ValueError:

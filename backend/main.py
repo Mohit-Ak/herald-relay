@@ -59,6 +59,7 @@ def _close_tunnels_on_sigterm() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Startup and shutdown: warm up the store, hook SIGTERM to end tunnel streams."""
     logger.info("Herald Relay starting up …")
     try:
         get_db()  # warm up Firestore connection
@@ -109,11 +110,13 @@ app.include_router(monitor_router)
 
 @app.get("/", tags=["meta"])
 async def root():
+    """Name the service and point at the OpenAPI docs."""
     return {"message": "Herald Relay API", "docs": "/docs"}
 
 
 @app.get("/health", tags=["meta"])
 async def health():
+    """Liveness plus how many machines hold a tunnel (SSE and WebSocket), and which instance answered."""
     # Count BOTH transports: plugins connect over SSE (/tunnel/events), while
     # relay_manager only tracks WebSocket clients. Counting only the latter
     # made this read 0 with a perfectly healthy SSE tunnel.

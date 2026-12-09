@@ -167,6 +167,7 @@ class HeraldRelayClient:
     # ------------------------------------------------------------------
 
     def set_agent_card(self, card: dict) -> None:
+        """Set the AgentCard sent to the relay on the next registration."""
         self._agent_card = card
 
     def busy(self) -> bool:
@@ -212,6 +213,7 @@ class HeraldRelayClient:
                 backoff = min(backoff * 2, max_backoff)
 
     async def stop(self) -> None:
+        """Stop reconnecting, cancel runs in flight and close the HTTP client."""
         self._running = False
         # Cancel any in-flight run tasks
         for task in self._run_tasks.values():

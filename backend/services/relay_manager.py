@@ -61,9 +61,11 @@ class RelayManager:
         logger.info("Unregistered device %s", device_token)
 
     def is_connected(self, device_token: str) -> bool:
+        """True when the device holds a WebSocket here."""
         return device_token in self._connections
 
     def connected_count(self) -> int:
+        """Number of devices connected over WebSocket."""
         return len(self._connections)
 
     # ------------------------------------------------------------------
@@ -153,9 +155,11 @@ class RelayManager:
         await self._deliver(request_id, item)
 
     async def handle_sse_chunk(self, request_id: str, data: str) -> None:
+        """Called when the plugin sends one chunk of a streamed response."""
         await self._deliver(request_id, {"type": "sse_chunk", "data": data})
 
     async def handle_sse_done(self, request_id: str) -> None:
+        """Called when the plugin ends a streamed response."""
         await self._deliver(request_id, {"type": "sse_done"})
 
     async def _deliver(self, request_id: str, item: dict) -> None:

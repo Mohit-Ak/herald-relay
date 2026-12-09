@@ -11,6 +11,7 @@ import sys
 
 
 def run(session_id: str) -> dict:
+    """Context breakdown for one Herald API conversation, from Hermes' stored estimator."""
     try:
         from agent.context_breakdown import stored_context_breakdown
         from agent.model_metadata import get_model_context_length
@@ -64,6 +65,7 @@ def run(session_id: str) -> dict:
 
 
 def main() -> None:
+    """Read one JSON job from stdin, run it, print one JSON line."""
     try:
         data = json.load(sys.stdin)
         result = run(data["session_id"])
