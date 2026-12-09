@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Herald app problem (voice calls, notifications, account)
+    url: https://heraldbridge.dev/docs/support
+    about: Use "Report a problem" in the Herald app, or the support page. Those reports are private.
+  - name: Security vulnerability
+    url: https://github.com/Mohit-Ak/herald-relay/blob/main/SECURITY.md
+    about: Report it privately by email. Do not open a public issue.
+  - name: Setup guide
+    url: https://heraldbridge.dev/docs/setup
+    about: How to install Herald Bridge and pair it with the app.
