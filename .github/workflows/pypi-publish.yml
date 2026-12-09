@@ -115,7 +115,7 @@ jobs:
             if /tmp/t/bin/hermes-herald; then echo "placeholder must exit 1"; exit 1; fi
             if /tmp/t/bin/python -c "import hermes_herald"; then echo "import must fail"; exit 1; fi
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
