@@ -1,0 +1,92 @@
+name: CI
+
+# Lint, tests and a secret scan for every pull request and every push to main.
+#
+# This workflow is safe for pull requests from forks:
+#   * it uses `pull_request`, never `pull_request_target`, so a fork's code
+#     runs with a read-only token and no access to repository secrets;
+#   * it reads no secrets and needs no cloud account: the relay tests use an
+#     in-memory store and the Bridge tests use local stand-ins for Hermes;
+#   * it never deploys or publishes. Those jobs live in relay-deploy.yml and
+#     pypi-publish.yml and do not run for pull requests.
+#
+# Run the same commands on your machine before you push; CONTRIBUTING.md
+# lists them.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Ruff
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff
+          ruff check .
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tests/test_rollover_e2e.py runs an old relay from git history
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'  # matches infra/Dockerfile
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt -e "plugin[dev]"
+      - name: Relay tests
+        run: cd backend && python -m pytest -q
+      - name: Bridge tests
+        run: cd plugin && python -m pytest -q
+      - name: End-to-end tests and extension example
+        run: python -m pytest -q tests examples
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITLEAKS_VERSION: 8.21.2
+      GITLEAKS_SHA256: 5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # scan the whole history, not only the last commit
+          persist-credentials: false
+      - name: Install gitleaks
+        run: |
+          curl -fsSL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP/gitleaks" gitleaks
+          rm gitleaks.tar.gz
+      - name: Scan history and working tree
+        run: |
+          "$RUNNER_TEMP/gitleaks/gitleaks" detect --source . --config .gitleaks.toml --redact --exit-code 1
+          "$RUNNER_TEMP/gitleaks/gitleaks" detect --source . --config .gitleaks.toml --redact --exit-code 1 --no-git

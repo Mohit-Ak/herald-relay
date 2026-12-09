@@ -9,16 +9,14 @@ on:
       - 'infra/Dockerfile'
       - '.dockerignore'
       - '.github/workflows/relay-deploy.yml'
-  pull_request:
-    branches:
-      - main
-    paths:
-      - 'backend/**'
-      - 'plugin/**'
-      - 'tests/**'
-      - 'scripts/**'
-      - 'infra/Dockerfile'
-      - '.github/workflows/relay-deploy.yml'
+
+# No pull_request trigger: pull requests are tested by ci.yml, which needs no
+# secrets. This workflow only ever runs for code that is already on main.
+
+# Least privilege for the workflow token. The deploy authenticates to GCP with
+# its own service account key (secrets.GCP_SA_KEY), not with this token.
+permissions:
+  contents: read
 
 concurrency:
   group: relay-deploy
@@ -60,8 +58,9 @@ jobs:
 
   deploy:
     needs: test
-    # The pull_request trigger above must never deploy unmerged code.
-    if: github.event_name == 'push'
+    # Only the canonical repository deploys. A fork that enables Actions and
+    # pushes to its own main has no credentials and must not try.
+    if: github.event_name == 'push' && github.repository == 'Mohit-Ak/herald-relay'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
