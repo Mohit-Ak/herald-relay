@@ -15,7 +15,7 @@ dependencies = [
     # tunnel_cli reads/writes the herald.* block of ~/.hermes/config.yaml.
     # Hermes installs always have PyYAML, but `pip install hermes-herald` on a
     # bare box must not fail at `herald-tunnel setup` with ModuleNotFoundError.
-    "pyyaml>=6.0",
+    "pyyaml>=6.0.4",
     # bridge_update.py: Ed25519 check of the signed release manifest before
     # Herald Bridge installs an update of itself (herald#505).
     "cryptography>=42",
