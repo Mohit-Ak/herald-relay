@@ -18,7 +18,7 @@ dependencies = [
     "pyyaml>=6.0",
     # bridge_update.py: Ed25519 check of the signed release manifest before
     # Herald Bridge installs an update of itself (herald#505).
-    "cryptography>=42",
+    "cryptography>=51.0.1",
 ]
 
 [project.optional-dependencies]
