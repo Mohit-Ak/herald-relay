@@ -71,9 +71,17 @@ def multiplex() -> bool:
 def can_provision() -> bool:
     try:
         from hermes_cli.profile_provision import ProfileCreateRequest, provision_profile  # noqa: F401
-    except Exception:  # noqa: BLE001
+        return True
+    except (ImportError, AttributeError):
+        pass
+    # Hermes 0.22 has staged create_profile but not profile_provision.
+    try:
+        import inspect
+        from hermes_cli.profiles import create_profile
+        return {'name', 'no_alias', 'no_skills', 'description', 'soul'} <= set(
+            inspect.signature(create_profile).parameters)
+    except (ImportError, AttributeError, ValueError):
         return False
-    return True
 
 
 def named_profiles(root: Path) -> list[str]:
@@ -110,17 +118,19 @@ def default_used(root: Path) -> bool:
         soul = ''
     if not stock_soul(soul):
         return True
-    try:
-        from hermes_state import SessionDB
-        db = SessionDB()
+    # A readiness probe must not instantiate Hermes' SessionDB: recent
+    # versions run migrations / create a database in its constructor, which
+    # would make `setup --dry-run` write data. Open only an existing DB, ro.
+    db_file = root / 'state.db'
+    if db_file.is_file():
         try:
-            return bool(db.list_sessions(limit=1))
-        finally:
-            close = getattr(db, 'close', None)
-            if close:
-                close()
-    except Exception:  # noqa: BLE001  no store yet, or a Hermes with another API
-        pass
+            import sqlite3
+            from urllib.parse import quote
+            with sqlite3.connect(f'file:{quote(db_file.as_posix(), safe="/")}?mode=ro&immutable=1',
+                                 uri=True, timeout=2) as db:
+                return bool(db.execute('SELECT 1 FROM sessions LIMIT 1').fetchone())
+        except (OSError, sqlite3.Error):
+            pass
     try:
         return any((root / 'sessions').iterdir())
     except OSError:

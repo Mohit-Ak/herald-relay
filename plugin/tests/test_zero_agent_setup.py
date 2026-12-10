@@ -151,10 +151,10 @@ def test_fresh_hermes_ends_with_the_pairing_code_and_names_the_model_gap(monkeyp
     assert q["url"] == [f"{RELAY}/hermes/d/devtok-1"] and q["key"] == [key] and q["profile"] == ["default"]
     assert out.count(key) == 1 and key not in err
     assert "devtok-1" not in out.replace(link, "")
-    assert "No model configured: run `hermes model`" in out
-    assert out.index("herald://connect") < out.index("No model configured")
+    assert "No agent yet: create one from the phone" in out
+    assert out.index("herald://connect") < out.index("No agent yet")
     log = (tmp_path / "herald" / "setup.log").read_text()
-    assert "next_step=configure_model" in log and key not in log and "devtok-1" not in log
+    assert "next_step=create_agent" in log and key not in log and "devtok-1" not in log
 
 
 def test_model_but_no_agent_says_create_one_from_the_phone(monkeypatch, tmp_path):
@@ -312,7 +312,8 @@ KEY = "k" * 64
     (dict(hermes=H, key=KEY, gateway="down", state=FRESH), "start_gateway"),
     (dict(hermes=H, key=KEY, gateway="key_refused", state=FRESH), "restart_gateway"),
     (dict(hermes=H, key=KEY, gateway="ok", state=FRESH), "configure_model"),
-    (dict(hermes=H, key=KEY, gateway="ok", state=dict(FRESH, has_model_credentials=True)), "create_agent"),
+    (dict(hermes=H, key=KEY, gateway="ok", state=dict(FRESH, has_model_credentials=True,
+                                                      multiplex=True)), "create_agent"),
     (dict(hermes=H, key=KEY, gateway="ok", state=dict(READY, default_used=True)), "ready"),
     (dict(hermes=H, key=KEY, gateway="ok", state=dict(READY, profiles=["a"])), "ready"),
     # An older Hermes that can't answer is "unknown", never "no model".
@@ -330,7 +331,7 @@ def test_doctor_lines(monkeypatch, tmp_path, capsys):
     out = capsys.readouterr().out
     assert rc == 1
     assert "--  Model: none configured" in out and "OK  Hermes: 1.0.0" in out
-    assert out.rstrip().endswith("then tap Check again in Herald.")
+    assert out.rstrip().endswith("phone sign-in is not yet available).")
     assert onboard.read_api_key(tmp_path) not in out
     w.state.update(has_model_credentials=True, multiplex=True)
     assert tunnel_cli.cmd_doctor(argparse.Namespace(json=True)) == 1
@@ -391,8 +392,8 @@ async def test_capabilities_states(hermes, tmp_path, monkeypatch):  # noqa: F811
     assert status == 200
     assert data["supported"] is True and data["hermes_version"] == "1.0.0"
     assert data["bridge_version"] and data["profiles_door"] is True
-    assert data["has_model_credentials"] is False and data["next_step"] == "configure_model"
-    assert data["fix_command"] == "hermes model"
+    assert data["has_model_credentials"] is False and data["next_step"] == "create_agent"
+    assert "fix_command" not in data
     assert data["can_create_agent"] is True and data["agents"] == 0 and data["first_agent"] is True
 
     state.update(has_model_credentials=True, model="m")
@@ -427,6 +428,7 @@ async def test_capabilities_for_a_named_agent_shows_only_that_agent(hermes, tmp_
     status, data = await _probe(hermes, tmp_path, key="work-key", path="/p/work/_herald/capabilities")
     assert status == 200 and seen == {"home": tmp_path / "profiles" / "work", "named": True}
     assert data["next_step"] == "configure_model"
+    assert data["fix_command"] == "hermes -p work model"
     assert not {"agents", "can_create_agent", "first_agent", "profiles_door"} & set(data)
     assert (await _probe(hermes, tmp_path, path="/p/work/_herald/capabilities"))[0] == 401
 
@@ -450,12 +452,12 @@ def test_state_helper_reads_only_and_survives_an_unknown_hermes(tmp_path):
     (tmp_path / "profiles" / ".deleted").mkdir()
     (tmp_path / "SOUL.md").write_text("<!-- template -->\n\n")
     before = sorted(str(p) for p in tmp_path.rglob("*"))
-    state = onboard.read_state([sys.executable, "-I"], tmp_path)
+    state = onboard.read_state([sys.executable, "-I", "-S"], tmp_path)
     assert state == {"has_model_credentials": None, "model": "", "multiplex": False,
                      "can_create": False, "profiles": ["work"], "default_used": False}
     assert sorted(str(p) for p in tmp_path.rglob("*")) == before
     (tmp_path / "SOUL.md").write_text("You are Ada.\n")
-    assert onboard.read_state([sys.executable, "-I"], tmp_path)["default_used"] is True
+    assert onboard.read_state([sys.executable, "-I", "-S"], tmp_path)["default_used"] is True
     assert onboard.read_state([], tmp_path) == {}
 
 
@@ -543,6 +545,65 @@ def test_seed_never_fails_creation_without_a_parent_model(monkeypatch, tmp_path)
     (prof / "config.yaml").write_text("plugins: {}\n")
     profile_create_helper.seed_model(prof)
     assert (prof / "config.yaml").read_text() == "plugins: {}\n"
+
+
+def test_finds_uv_tool_and_explicit_off_path_venv_without_touching_them(monkeypatch, tmp_path):
+    monkeypatch.setenv('PATH', '/usr/bin:/bin')
+    monkeypatch.delenv('HERMES_BIN', raising=False)
+    uv = tmp_path / '.local/share/uv/tools/hermes-agent/bin/hermes'
+    uv.parent.mkdir(parents=True)
+    uv.write_text('#!/bin/sh\necho "Hermes Agent v1.0.0"\n')
+    uv.chmod(0o755)
+    found = onboard.find_hermes(home=tmp_path)
+    assert found is not None and found.launcher == str(uv) and found.version == (1, 0, 0)
+    custom = tmp_path / 'my-venv/bin/hermes'
+    custom.parent.mkdir(parents=True)
+    custom.write_text('#!/bin/sh\necho "Hermes Agent v0.22.7"\n')
+    custom.chmod(0o755)
+    monkeypatch.setenv('HERMES_BIN', str(custom))
+    found = onboard.find_hermes(home=tmp_path)
+    assert found is not None and found.launcher == str(custom) and found.version == (0, 22, 7)
+    assert not (tmp_path / '.hermes').exists()
+
+
+def test_legacy_022_provisioner_only_accepts_fresh_staged_create(monkeypatch):
+    import types
+    from herald_relay import profile_create_helper
+    monkeypatch.setitem(sys.modules, 'hermes_cli.profile_provision', None)
+    def create_profile(name, no_alias=False, no_skills=False, description=None, soul=None):
+        return Path('/none')
+    monkeypatch.setitem(sys.modules, 'hermes_cli', types.ModuleType('hermes_cli'))
+    monkeypatch.setitem(sys.modules, 'hermes_cli.profiles',
+                        types.SimpleNamespace(create_profile=create_profile))
+    kind, fn = profile_create_helper._provisioner()
+    assert kind == 'legacy' and fn is create_profile
+    assert profile_create_helper.can_skip_bundled() is True
+    monkeypatch.setattr(sys.modules['hermes_cli.profiles'], 'create_profile', lambda name: None)
+    assert profile_create_helper._provisioner() == (None, None)
+
+
+def test_state_helper_checks_sessions_without_creating_a_database(tmp_path):
+    import sqlite3
+    from herald_relay import setup_state_helper
+    assert setup_state_helper.default_used(tmp_path) is False
+    assert not (tmp_path / "state.db").exists()
+    with sqlite3.connect(tmp_path / "state.db") as db:
+        db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO sessions VALUES ('test')")
+    before = sorted(str(p) for p in tmp_path.iterdir())
+    assert setup_state_helper.default_used(tmp_path) is True
+    assert sorted(str(p) for p in tmp_path.iterdir()) == before
+
+
+def test_support_policy_rejects_untrusted_or_malformed_config():
+    assert onboard.support_policy("http://evil.example") == onboard.POLICY_FALLBACK
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, *args):
+            return b'{"hermes_support": {"latest_stable":"1.0.1", "minimum_supported":"0.23.0", "bootstrap_enabled":true}}'
+    assert onboard.support_policy("https://relay.example", fetch=lambda url, timeout: Response()) == {
+        "latest_stable": "1.0.1", "minimum_supported": "0.23.0", "bootstrap_enabled": False}
 
 
 def test_state_helper_uses_hermes_own_resolver(monkeypatch, tmp_path):

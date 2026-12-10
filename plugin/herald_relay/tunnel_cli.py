@@ -286,11 +286,13 @@ def cmd_setup(args: argparse.Namespace) -> int:
             HERMES_HOME, port_answers=onboard.gateway_state(local, "") != "down"), file=sys.stderr)
         return 3
     _say(f"Hermes {onboard.version_text(hermes.version)} found: {hermes.launcher}")
-    if hermes.too_old:
+    policy = onboard.support_policy(relay_url)
+    minimum = onboard.parse_version(policy["minimum_supported"])
+    if hermes.version is not None and minimum is not None and hermes.version < minimum:
         if not dry:
             _log_setup(f"stop hermes_too_old {onboard.version_text(hermes.version)}")
         print(f"\nHermes {onboard.version_text(hermes.version)} is too old for Herald (it needs "
-              f"{onboard.version_text(onboard.MIN_HERMES)} or newer).\n"
+              f"{policy['minimum_supported']} or newer).\n"
               "Update it with:  hermes update\nthen run:        herald-tunnel setup", file=sys.stderr)
         return 4
     if hermes.newer_than_tested:

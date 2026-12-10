@@ -140,3 +140,32 @@ if [ -n "$LINK" ]; then
 fi
 echo
 echo "RESULT $(python3 -c 'import json,sys; print(json.dumps({"scenario": sys.argv[1], "mode": sys.argv[2], "setup_rc": sys.argv[3], "link": sys.argv[4] == "1", "dry_run_changed": sys.argv[5], "phone": json.loads(sys.argv[6])}))' "$SCEN" "$MODE" "$SETUP_RC" "$([ -n "$LINK" ] && echo 1 || echo 0)" "$DRY_CHANGED" "$PHONE" 2>/dev/null)"
+# A printed RESULT isn't a passing scenario. Check actual proxy and create
+# responses; a 200 chat containing Hermes' no-provider warning is not a pass.
+if [ "$MODE" = after ]; then
+  case "$SCEN" in
+    s1|s2)
+      test "$SETUP_RC" = 0 && test -n "$LINK" && test "$DRY_CHANGED" = false || exit 1
+      python3 - "$SCEN" "$PHONE" <<'PY'
+import json,sys
+scenario, phone = sys.argv[1], json.loads(sys.argv[2])
+assert phone['models'] == 200 and phone['models_wrong_key'] == 401
+assert phone['capabilities']['status'] == 200
+assert phone['capabilities']['next_step'] == 'create_agent'
+assert phone['profiles_probe']['status'] == 200
+assert phone['create']['status'] == 200 and phone['create']['key_len'] == 64
+assert phone['new_agent_models'] == 200
+assert phone['named_key_cannot_create_siblings'] == 401
+if scenario == 's1':
+    assert phone['new_agent_chat']['reply'] == 'MOCK-LLM-OK'
+else:
+    assert phone['new_agent_capabilities']['next_step'] == 'configure_model'
+    assert phone['after_model']['new_agent_chat']['reply'] == 'MOCK-LLM-OK'
+print('ASSERTIONS OK', scenario)
+PY
+      test "$?" -eq 0 || exit 1
+      ;;
+    s3) test "$SETUP_RC" = 3 && test -z "$LINK" && test "$DRY_CHANGED" = false ;;
+    s4-pypi) test "$SETUP_RC" = 4 && test -z "$LINK" ;;
+  esac
+fi

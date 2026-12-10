@@ -82,6 +82,12 @@ def main(argv: list[str]) -> dict:
         if new_key:
             agent = f"{base}/p/{create}"
             out["new_agent_models"] = call("GET", agent + "/v1/models", new_key, timeout=30)[0]
+            out["named_key_cannot_create_siblings"] = call(
+                "GET", base + "/_herald/profiles", new_key, timeout=30)[0]
+            out["agent_settings"] = call(
+                "GET", agent + "/_herald/agent-settings", new_key, timeout=90)[0]
+            out["ai_status"] = call(
+                "GET", agent + "/_herald/ai_status", new_key, timeout=30)[0]
             status, data = call("GET", agent + "/_herald/capabilities", new_key, timeout=90)
             out["new_agent_capabilities"] = {"status": status, **(data if status == 200 else {})}
             if talk:

@@ -32,13 +32,44 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-# Older Hermes cannot tell Herald the agent's name or serve several profiles
-# on one port. Same floor as the installer at heraldbridge.dev/install.sh.
-MIN_HERMES = (0, 20, 0)
-# Newest Hermes release line this Bridge was run against end to end
-# (tests/container). A newer one works feature by feature (every door probes),
-# so setup only says so; it does not refuse.
+# Bundled fallback while the public /version configuration is unavailable.
+# 2026-12-10: latest stable release lines are 1.0, 0.23 and 0.22. Refresh
+# this with the checked-in compatibility run before each Bridge release.
+MIN_HERMES = (0, 22, 0)
 TESTED_HERMES = (1, 0)
+POLICY_FALLBACK = {"latest_stable": "1.0.0", "minimum_supported": "0.22.0",
+                   "bootstrap_enabled": False}
+
+
+def support_policy(relay_url: str, *, fetch=None) -> dict:
+    """Read the public backend config; reject malformed data and fail closed.
+
+    Bootstrap remains OFF even if the backend says yes until its isolated
+    install and rollback contract is separately proved and implemented.
+    """
+    import urllib.parse
+    fetch = fetch or urllib.request.urlopen
+    origin = urllib.parse.urlsplit(relay_url)
+    if origin.scheme != "https" and origin.hostname not in ("localhost", "127.0.0.1"):
+        return dict(POLICY_FALLBACK)
+    try:
+        with fetch(urllib.parse.urlunsplit((origin.scheme, origin.netloc, "/version", "", "")),
+                   timeout=3) as resp:
+            raw = json.load(resp).get("hermes_support")
+        if not isinstance(raw, dict):
+            return dict(POLICY_FALLBACK)
+        latest = parse_version(raw.get("latest_stable", ""))
+        minimum = parse_version(raw.get("minimum_supported", ""))
+        if (latest is None or minimum is None or minimum > latest
+                or raw.get("latest_stable") != version_text(latest)
+                or raw.get("minimum_supported") != version_text(minimum)
+                or type(raw.get("bootstrap_enabled")) is not bool):
+            return dict(POLICY_FALLBACK)
+        return {"latest_stable": raw["latest_stable"],
+                "minimum_supported": raw["minimum_supported"],
+                "bootstrap_enabled": False}  # no unsafe auto-installer shipped
+    except (OSError, ValueError, TypeError, KeyError):
+        return dict(POLICY_FALLBACK)
 
 HERMES_DOCS = "https://hermes-agent.nousresearch.com/docs"
 # Hermes' own installer, as its documentation gives it. Printed, never run.
@@ -292,10 +323,10 @@ def next_step(*, hermes: Hermes | None, key: str, gateway: str, state: dict) -> 
         return "start_gateway"
     if gateway in ("key_refused", "no_api"):
         return "restart_gateway"
+    if first_agent(state) and state.get("can_create") and state.get("multiplex"):
+        return "create_agent"  # create first; AI sign-in is the next phone step
     if state.get("has_model_credentials") is False:
         return "configure_model"
-    if first_agent(state):
-        return "create_agent"
     return "ready"
 
 
@@ -311,8 +342,8 @@ STEP_TEXT = {
     "run_setup": "Not set up yet: run `herald-tunnel setup`.",
     "start_gateway": "Hermes' gateway isn't running: run `herald-tunnel setup`, or `hermes gateway run`.",
     "restart_gateway": "Hermes' gateway must load the new settings: run `hermes gateway restart`.",
-    "configure_model": ("No model configured: run `hermes model` on this computer and choose a "
-                        "provider, then tap Check again in Herald."),
+    "configure_model": ("No model connected: run `hermes model` on this computer, "
+                        "then tap Check again in Herald (phone sign-in is not yet available)."),
     "create_agent": "No agent yet: create one from the phone (Herald asks right after pairing).",
     "ready": "Ready: pair the phone and talk.",
 }

@@ -65,8 +65,8 @@ def describe(state: dict, *, named: bool, hermes_version: str | None) -> dict:
             can_create_agent=can_create,
             agents=len(profiles) if profiles is not None else None,
             first_agent=first,
-            next_step=("configure_model" if creds is False
-                       else "create_agent" if first else "ready"),
+            next_step=("create_agent" if first
+                       else "configure_model" if creds is False else "ready"),
         )
     if out["next_step"] == "configure_model":
         out["fix_command"] = "hermes model"
@@ -97,4 +97,7 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
         None, lambda: onboard.read_state(argv_of(hermes_python), home, named=named))
     hermes = await loop.run_in_executor(None, lambda: onboard.find_hermes(cache_s=600))
     version = onboard.version_text(hermes.version) if hermes and hermes.version else None
-    return 200, describe(state, named=named, hermes_version=version)
+    answer = describe(state, named=named, hermes_version=version)
+    if named and answer["next_step"] == "configure_model":
+        answer["fix_command"] = f"hermes -p {profile} model"
+    return 200, answer
