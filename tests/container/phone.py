@@ -86,8 +86,15 @@ def main(argv: list[str]) -> dict:
                 "GET", base + "/_herald/profiles", new_key, timeout=30)[0]
             out["agent_settings"] = call(
                 "GET", agent + "/_herald/agent-settings", new_key, timeout=90)[0]
-            out["ai_status"] = call(
-                "GET", agent + "/_herald/ai_status", new_key, timeout=30)[0]
+            status, info = call("GET", agent + "/_herald/ai/status", new_key, timeout=30)
+            out["ai_status"] = {"status": status, "state": info.get("state"),
+                                "provider": info.get("provider")}
+            status, info = call("POST", agent + "/_herald/ai/connect", new_key,
+                                {"provider": "openai"}, timeout=30)
+            out["ai_connect"] = {"status": status,
+                                 "has_link": bool(info.get("url", "").startswith(base) and
+                                                  "/_herald/ai/page#" in info.get("url", "")),
+                                 "expires_in": info.get("expires_in")}
             status, data = call("GET", agent + "/_herald/capabilities", new_key, timeout=90)
             out["new_agent_capabilities"] = {"status": status, **(data if status == 200 else {})}
             if talk:

@@ -5,8 +5,8 @@
 # and a non-root qa user, e.g. the image built by tests/container/Dockerfile.base.
 # LOCAL_RELAY must be a test relay on the same Docker network, never production.
 # No volumes, host networking, privileged mode, host homes or host services.
-# This is checked in but NOT installed as a cron. It intentionally fails until
-# the local AI status door is implemented, so a partial feature never goes green.
+# Exercises local AI status and link minting after setup; full fake-provider
+# browser exchange is a separate container test (fake_ai_phone.py).
 set -euo pipefail
 if [ "$#" -ne 4 ]; then
   echo 'usage: daily_compat.sh BASE_IMAGE LOCAL_RELAY WHEEL OUT_DIR' >&2
@@ -14,12 +14,14 @@ if [ "$#" -ne 4 ]; then
 fi
 BASE="$1"; RELAY="$2"; WHEEL="$3"; OUT="$4"
 NETWORK="${HERALD_COMPAT_NETWORK:-herald-zai-net}"
-case "$RELAY" in http://herald-zai-relay:*) ;; *)
+PREFIX="${HERALD_COMPAT_PREFIX:-herald-zai-}"
+case "$PREFIX" in herald-zai-*|herald-zai2-*) ;; *) echo 'invalid container prefix' >&2; exit 2;; esac
+case "$RELAY" in http://${PREFIX}relay:*) ;; *)
   echo 'refusing a non-local test relay' >&2; exit 2;; esac
 [ -f "$WHEEL" ] || { echo 'wheel missing' >&2; exit 2; }
 command -v docker >/dev/null
 mkdir -p "$OUT"
-C="herald-zai-compat-$$"
+C="${PREFIX}compat-$$"
 cleanup() { docker rm -f "$C" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 # Only the test container's package state changes; the host is never mounted.
@@ -69,7 +71,8 @@ assert p['profiles_probe']['status']==200 and p['create']['status']==200
 assert p['named_key_cannot_create_siblings']==401
 assert p['agent_settings']==200
 assert p['after_model']['new_agent_chat']['reply']=='MOCK-LLM-OK'
-# Gate stays red until the app can ask this machine for local AI auth state.
-assert p['ai_status']==200, 'local AI status door missing; do not ship phone sign-in'
+assert p['ai_status']['status']==200 and p['ai_status']['state'] in ('missing','connected')
+assert p['ai_connect']['status']==200 and p['ai_connect']['has_link']
+assert p['ai_connect']['expires_in']<=600
 print('COMPATIBILITY PASS')
 PY

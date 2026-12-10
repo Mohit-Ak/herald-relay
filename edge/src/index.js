@@ -32,7 +32,13 @@ const AGENT_TAG = "agent";
 const FIRST_BYTE_TIMEOUT_MS = 30_000;
 // Request headers the caller may carry to the device's Hermes. Allowlist, not
 // blocklist: hop-by-hop/framing headers must never be replayed locally.
-const FORWARD_HEADERS = ["authorization", "accept", "content-type", "last-event-id"];
+const FORWARD_HEADERS = ["authorization", "accept", "content-type", "last-event-id", "cookie", "x-herald-ai-csrf"];
+function aiPage(method, path) {
+  const pathname = path.split("?")[0];
+  const match = pathname.match(/^(?:\/p\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})?\/_herald\/ai\/page(?:\/(redeem|state|start|code))?\/?$/);
+  return !!match && (method === "GET" && (!match[1] || match[1] === "state") ||
+                     method === "POST" && ["redeem", "start", "code"].includes(match[1]));
+}
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), {
@@ -156,7 +162,7 @@ export class Device extends DurableObject {
     const headers = {};
     for (const name of FORWARD_HEADERS) {
       const v = request.headers.get(name);
-      if (v) headers[name] = v;
+      if (v && (!["cookie", "x-herald-ai-csrf"].includes(name) || aiPage(request.method, path))) headers[name] = v;
     }
     const alias = request.headers.get("x-hermes-key");
     if (alias && !headers.authorization) headers.authorization = `Bearer ${alias}`;
@@ -166,12 +172,14 @@ export class Device extends DurableObject {
     // the agent. Same rule as the relay (backend/routers/hermes_proxy.py).
     // Liveness (/health) stays open; it carries no agent data.
     const sentKey = (headers.authorization || "").replace(/^Bearer/i, "").trim();
-    if (!sentKey && path.split("?")[0] !== "/health")
+    if (!sentKey && path.split("?")[0] !== "/health" && !aiPage(request.method, path))
       return json({ error: "agent_key_required" }, 401);
 
     let body = null;
     if (!["GET", "HEAD"].includes(request.method)) {
       const text = await request.text();
+      if (aiPage(request.method, path) && text.length > 4096)
+        return json({ error: "body_too_large" }, 413);
       body = text.length ? text : null;
     }
 
