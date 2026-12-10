@@ -50,6 +50,7 @@ class _World:
             "/x/bin/hermes", onboard.parse_version(hermes_version))
         monkeypatch.setattr(tunnel_cli, "HERMES_HOME", home)
         monkeypatch.setattr(onboard, "find_hermes", lambda **kw: hermes_obj)
+        monkeypatch.setattr(onboard, "support_policy", lambda relay: dict(onboard.POLICY_FALLBACK))
         monkeypatch.setattr(onboard, "gateway_state", lambda url, key, **kw: (
             self.gateway if key or self.gateway == "down" else "no_api"))
         monkeypatch.setattr(onboard, "read_state", lambda cmd, home, **kw: dict(self.state))
@@ -125,6 +126,16 @@ def test_old_hermes_is_refused_with_the_fix(monkeypatch, tmp_path):
     rc, out, err = w.setup(yes=True)
     assert rc == 4 and "0.19.4 is too old" in err and "hermes update" in err
     assert w.registered == 0 and not (tmp_path / ".env").exists()
+
+
+def test_backend_can_raise_minimum_without_minting_a_key(monkeypatch, tmp_path):
+    w = _World(monkeypatch, tmp_path, hermes_version='0.22.7')
+    monkeypatch.setattr(onboard, 'support_policy', lambda relay: {
+        'latest_stable': '1.0.0', 'minimum_supported': '0.23.0',
+        'bootstrap_enabled': False})
+    rc, out, err = w.setup(yes=True)
+    assert rc == 4 and 'needs 0.23.0 or newer' in err
+    assert w.registered == 0 and not (tmp_path / '.env').exists()
 
 
 def test_newer_hermes_than_tested_only_notes_it(monkeypatch, tmp_path):
