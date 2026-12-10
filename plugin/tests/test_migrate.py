@@ -333,7 +333,7 @@ def test_not_eligible_stays_not_managed(tmp_path):
 def hermes_home(tmp_path, monkeypatch):
     h = tmp_path / ".hermes"
     h.mkdir()
-    (h / ".env").write_text("API_SERVER_KEY=k\n")
+    (h / ".env").write_text("API_SERVER_KEY=" + "k" * 32 + "\n")
     (h / "config.yaml").write_text("herald:\n  device_token: keep-me\n  relay_url: https://r.test\n")
     monkeypatch.setattr(tunnel_cli, "HERMES_HOME", h)
     return h
@@ -365,7 +365,7 @@ def test_setup_moves_first_and_reruns_from_owned_copy(tmp_path, hermes_home, mon
     assert rec["version"] == "9.9.9"
 
 
-def test_setup_carries_on_in_place_when_the_move_fails(tmp_path, hermes_home, monkeypatch, capsys):
+def test_setup_carries_on_in_place_when_the_move_fails(tmp_path, hermes_home, monkeypatch, capsys, offline_setup_hermes):
     async def failing(layout, **_):
         raise bu.UpdateError("no_release")
 
