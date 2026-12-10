@@ -35,7 +35,7 @@ BACKOFF_MAX_S = 60.0
 # Largest `chunk` frame for an answer the tunnel builds itself.
 LOCAL_ANSWER_PIECE = 256 * 1024
 # Only these headers reach local Hermes (mirrors the edge's allowlist).
-_FORWARD = ("authorization", "accept", "content-type", "last-event-id")
+_FORWARD = ("authorization", "accept", "content-type", "last-event-id", "cookie", "x-herald-ai-csrf")
 
 
 class EdgeTunnel:
@@ -131,7 +131,7 @@ class EdgeTunnel:
             asyncio.create_task(self.on_event(msg.get("data")))
 
     def _headers(self, forwarded: dict) -> dict:
-        out = {k: v for k, v in (forwarded or {}).items() if k.lower() in _FORWARD}
+        out = {k: v for k, v in (forwarded or {}).items() if k.lower() in _FORWARD and k.lower() not in ("cookie", "x-herald-ai-csrf")}
         # The caller's own key wins (per-profile keys on a multiplexed gateway);
         # fall back to this machine's key for callers that send none.
         if "authorization" not in {k.lower() for k in out} and self.hermes_key:
@@ -159,13 +159,22 @@ class EdgeTunnel:
             from herald_relay import is_local_door  # noqa: PLC0415
             if self.on_screen and is_local_door(path):
                 # The caller's own headers only: never this machine's key.
-                own = {k: v for k, v in (msg.get("headers") or {}).items() if k.lower() in _FORWARD}
+                from herald_relay import local_ai  # noqa: PLC0415
+                own = {k: v for k, v in (msg.get("headers") or {}).items()
+                       if k.lower() in _FORWARD and
+                       (k.lower() not in ("cookie", "x-herald-ai-csrf") or local_ai.public_page(method, path))}
                 status, answer = await self.on_screen(method, path, own, body)
-                await send({"t": "res", "id": rid, "status": status,
-                            "headers": {"content-type": "application/json"}})
-                # In pieces: a file answer can be megabytes of base64, and
-                # one socket message must stay small (herald#399).
-                text = json.dumps(answer)
+                special = isinstance(answer, dict) and "__herald_page" in answer
+                cookie = answer.pop("__herald_cookie", "") if isinstance(answer, dict) else ""
+                response_headers = {"content-type": "text/html; charset=utf-8" if special else "application/json",
+                                    "cache-control": "no-store", "referrer-policy": "no-referrer",
+                                    "x-frame-options": "DENY", "x-content-type-options": "nosniff"}
+                if special:
+                    response_headers["content-security-policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"
+                if cookie:
+                    response_headers["set-cookie"] = cookie
+                await send({"t": "res", "id": rid, "status": status, "headers": response_headers})
+                text = answer["__herald_page"] if special else json.dumps(answer)
                 for i in range(0, len(text), LOCAL_ANSWER_PIECE) or [0]:
                     await send({"t": "chunk", "id": rid, "data": text[i:i + LOCAL_ANSWER_PIECE]})
                 await send({"t": "end", "id": rid})
@@ -183,8 +192,22 @@ class EdgeTunnel:
                 # Incremental decode: a network read can split a multi-byte
                 # UTF-8 character; decoding pieces independently corrupts it.
                 dec = codecs.getincrementaldecoder("utf-8")("replace")
+                event_line = ""
                 async for piece in resp.content.iter_any():
                     text = dec.decode(piece)
+                    if path.endswith('/events') and len(event_line) < 16384:
+                        event_line += text
+                        lines = event_line.split('\n')
+                        event_line = lines.pop()
+                        for line in lines:
+                            if line.startswith('data: ') and len(line) <= 8192:
+                                try:
+                                    from herald_relay import local_ai, tunnel_cli  # noqa: PLC0415
+                                    event = json.loads(line[6:])
+                                    if isinstance(event, dict):
+                                        local_ai.observe_run_event(path, event, tunnel_cli.HERMES_HOME)
+                                except (ValueError, AttributeError, TypeError):
+                                    pass
                     if text:
                         await send({"t": "chunk", "id": rid, "data": text})
                 tail = dec.decode(b"", final=True)

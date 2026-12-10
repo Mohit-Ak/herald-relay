@@ -25,10 +25,10 @@ from herald_relay import tunnel_cli  # noqa: E402
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch):
+def home(tmp_path, monkeypatch, offline_setup_hermes):
     h = tmp_path / ".hermes"
     h.mkdir()
-    (h / ".env").write_text("API_SERVER_KEY=k\n")
+    (h / ".env").write_text("API_SERVER_KEY=" + "k" * 32 + "\n")
     monkeypatch.setattr(tunnel_cli, "HERMES_HOME", h)
     return h
 

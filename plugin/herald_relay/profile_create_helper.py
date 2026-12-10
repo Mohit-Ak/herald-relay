@@ -11,14 +11,36 @@ import re
 import secrets
 import sys
 from pathlib import Path
+from typing import Any
+
+
+def _provisioner() -> tuple[str | None, Any]:
+    """Hermes 1.x has profile_provision; 0.22 uses the older, staged
+    `create_profile`. Both publish a *fresh* profile without copying `.env`.
+    Feature-probe, rather than guessing from a version string.
+    """
+    try:
+        from hermes_cli.profile_provision import ProfileCreateRequest, provision_profile
+        return 'new', (ProfileCreateRequest, provision_profile)
+    except (ImportError, AttributeError):
+        pass
+    try:
+        import inspect
+        from hermes_cli.profiles import create_profile
+        required = {'name', 'no_alias', 'no_skills', 'description', 'soul'}
+        if required <= set(inspect.signature(create_profile).parameters):
+            return 'legacy', create_profile
+    except (ImportError, AttributeError, ValueError):
+        pass
+    return None, None
 
 
 def supported() -> bool:
     """True when this Hermes can provision profiles and serves them on one gateway."""
-    from hermes_cli.profile_provision import ProfileCreateRequest, provision_profile  # noqa: F401
     from hermes_cli.config import load_config
     config = load_config()
-    return bool(config.get('gateway', {}).get('multiplex_profiles', False))
+    kind, _ = _provisioner()
+    return kind is not None and bool(config.get('gateway', {}).get('multiplex_profiles', False))
 
 
 def _clone_parts():
@@ -69,11 +91,15 @@ def profile_names() -> list[str]:
 def can_skip_bundled() -> bool:
     """Hermes' ``--no-skills`` create (empty skills/ + opt-out marker)."""
     import dataclasses
-    try:
-        from hermes_cli.profile_provision import ProfileCreateRequest
-        return any(f.name == 'no_skills' for f in dataclasses.fields(ProfileCreateRequest))
-    except (ImportError, TypeError):
-        return False
+    kind, target = _provisioner()
+    if kind == 'legacy':
+        return True  # signature was checked for no_skills in _provisioner
+    if kind == 'new':
+        try:
+            return any(f.name == 'no_skills' for f in dataclasses.fields(target[0]))
+        except TypeError:
+            return False
+    return False
 
 
 def probe() -> dict:
@@ -109,11 +135,48 @@ def env_lines(base: str, source: str | None, share_keys: bool) -> str:
     return '\n'.join(out).rstrip() + '\n'
 
 
+def seed_model(profile_dir: Path) -> None:
+    """Give the new profile the default profile's model block, so it can answer.
+
+    Hermes' ``_seed_model_config`` does this, but only into a profile that has
+    no config.yaml yet. Hermes 1.0 writes one while provisioning (its default
+    plugins), so the seed was skipped and every agent created from the phone
+    answered "has no model provider set". When the new config has no ``model``
+    block, add the same seed Hermes would have written; nothing already in the
+    file is replaced. Never fails the creation: `hermes -p <name> model` can
+    still set it later.
+    """
+    try:
+        from hermes_cli.profiles import _seed_model_config
+        _seed_model_config(profile_dir)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from hermes_constants import get_hermes_home
+        from hermes_cli.config import atomic_config_write, read_user_config_raw
+        from hermes_cli.profile_model_seed import launch_model_seed
+        target = profile_dir / 'config.yaml'
+        current = (read_user_config_raw(target) if target.is_file() else {}) or {}
+        if not isinstance(current, dict) or current.get('model'):
+            return
+        source = get_hermes_home() / 'config.yaml'
+        seed = launch_model_seed(read_user_config_raw(source)) if source.is_file() else {}
+        if not isinstance(seed, dict) or not seed.get('model'):
+            return
+        merged = dict(current)
+        merged.update({k: v for k, v in seed.items() if not current.get(k)})
+        atomic_config_write(target, merged)
+    except Exception:  # noqa: BLE001  an older Hermes without these helpers: its own seed ran above
+        pass
+
+
 def create(data: dict) -> dict:
     """Create one named profile from a validated request and return its details."""
     if not supported():
         raise ValueError('This Hermes does not serve named agents on one gateway.')
-    from hermes_cli.profile_provision import ProfileCreateRequest, provision_profile
+    kind, provisioner = _provisioner()
+    if kind is None:
+        raise ValueError('This Hermes cannot safely create a profile.')
     from hermes_cli.profiles import normalize_profile_name, validate_profile_name
 
     name = normalize_profile_name(data['name'])
@@ -154,12 +217,24 @@ def create(data: dict) -> dict:
     # Hermes' own profile.yaml description: the one line the phone shows
     # under the name. Older phones send none, so the instructions stand in.
     description = ' '.join((data.get('description') or '').split()) or instructions
-    extra = {'no_skills': True} if skip_bundled else {}
-    result = provision_profile(ProfileCreateRequest(
-        name=name, description=description,
-        soul=f"# {data['display_name'].strip()}\n\n{instructions}\n",
-        mirror_credentials=False, alias=False, **extra))
-    profile_dir = result.path.resolve()
+    soul_text = f"# {data['display_name'].strip()}\n\n{instructions}\n"
+    if kind == 'new':
+        ProfileCreateRequest, provision_profile = provisioner
+        extra = {'no_skills': True} if skip_bundled else {}
+        result = provision_profile(ProfileCreateRequest(
+            name=name, description=description, soul=soul_text,
+            mirror_credentials=False, alias=False, **extra))
+        profile_dir = result.path.resolve()
+        warnings = result.warnings
+    else:
+        # The v0.22 create_profile stages a fresh tree and renames it once.
+        # Never pass clone_from/clone_config here: those copy `.env` and the
+        # default API_SERVER_KEY before the Bridge can replace it. Clone only
+        # via _copy_from below, after a keyless fresh creation.
+        profile_dir = provisioner(name=name, description=description,
+                                  soul=soul_text, no_alias=True,
+                                  no_skills=skip_bundled).resolve()
+        warnings = []
     if profile_dir.parent != root / 'profiles' or profile_dir.is_symlink():
         raise RuntimeError('Profile was created outside the expected home.')
     if source_dir is not None:
@@ -167,8 +242,7 @@ def create(data: dict) -> dict:
     elif share_keys:
         # A model block may carry an inline api_key, so "no shared keys" also
         # means no copied model (Hermes' mirror_credentials=False does the same).
-        from hermes_cli.profiles import _seed_model_config
-        _seed_model_config(profile_dir)
+        seed_model(profile_dir)
     key = secrets.token_hex(32)
     env = profile_dir / '.env'
     # The profile's fresh .env contains only comments. Fail closed rather than
@@ -209,7 +283,7 @@ def create(data: dict) -> dict:
     fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     with os.fdopen(fd, 'w', encoding='utf-8') as out:
         out.write('Created by Herald Bridge\n')
-    return {'name': name, 'key': key, 'warnings': result.warnings,
+    return {'name': name, 'key': key, 'warnings': warnings,
             'cloned_from': clone_from, 'shared_keys': share_keys,
             'skipped_bundled': skip_bundled}
 

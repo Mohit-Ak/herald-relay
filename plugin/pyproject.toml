@@ -19,6 +19,9 @@ dependencies = [
     # bridge_update.py: Ed25519 check of the signed release manifest before
     # Herald Bridge installs an update of itself (herald#505).
     "cryptography>=51.0.1",
+    # onboard.py: `herald-tunnel setup` ends with the pairing QR code in the
+    # terminal. Pure Python (no Pillow); without it setup prints the link only.
+    "qrcode>=7.4",
 ]
 
 [project.optional-dependencies]
