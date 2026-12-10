@@ -13,6 +13,8 @@ itself up to date (migrate.py). Other subcommands::
     herald-tunnel setup            # register device, write config, install service
     herald-tunnel run              # or run in the foreground without systemd
     herald-tunnel status           # is the tunnel up, end to end?
+    herald-tunnel doctor           # what works, what is missing, the next step
+    herald-tunnel pair             # show the pairing QR code and link again
     herald-tunnel ensure           # start it in the background if it is down
 
 ``setup`` is idempotent: re-running it keeps the existing device token unless
@@ -117,7 +119,7 @@ def _has_user_systemd() -> bool:
 
 def _hermes_cron(argv: list[str]) -> tuple[int, str]:
     import shutil
-    hermes = shutil.which("hermes")
+    hermes = next(iter(_hermes_launchers()), "")
     if not hermes:
         return 127, "hermes not found"
     try:
@@ -183,14 +185,8 @@ def _write_yaml_config(relay_url: str, device_token: str) -> None:
 
 
 def _api_key() -> str:
-    env_path = HERMES_HOME / ".env"
-    try:
-        for line in env_path.read_text(encoding="utf-8").splitlines():
-            if line.startswith("API_SERVER_KEY="):
-                return line.split("=", 1)[1].strip().strip("'\"")
-    except FileNotFoundError:
-        pass
-    return ""
+    from . import onboard  # noqa: PLC0415
+    return onboard.read_api_key(HERMES_HOME)
 
 
 def _register_device(relay_url: str, label: str) -> str:
@@ -210,37 +206,208 @@ def _register_device(relay_url: str, label: str) -> str:
 
 # ── commands ─────────────────────────────────────────────────────────────────
 
+def _say(text: str = "") -> None:
+    print(text)
+
+
+def _show_pairing(relay_url: str, token: str, key: str, *, qr: bool = True) -> None:
+    """The QR code and the same link as text. They carry the agent key."""
+    from . import onboard  # noqa: PLC0415
+    link = onboard.pairing_link(relay_url, token, key, host=os.uname().nodename.split(".")[0])
+    _say("\nPair the Herald app with this computer")
+    _say("  Herald → Connect an agent → Scan QR code\n")
+    art = onboard.render_qr(link) if qr else ""
+    if art:
+        _say(art)
+    _say("  Or paste this into Herald:\n")
+    _say(f"  {link}\n")
+    _say("  This code and link contain this computer's agent key. Show them to your own\n"
+         "  phone only: never a shared screen, a screenshot, a chat or a ticket.")
+    if relay_url.startswith("http://"):
+        _say("  WARNING: this relay is http://, so the key travels unencrypted.")
+
+
+def _readiness(key: str) -> tuple[str, dict, object, str]:
+    """(next step, Hermes' own state, the Hermes found, gateway state)."""
+    from . import onboard  # noqa: PLC0415
+    hermes = onboard.find_hermes()
+    local = os.getenv("HERALD_LOCAL_HERMES_URL", "http://127.0.0.1:8642")
+    gateway = onboard.gateway_state(local, key) if hermes else "down"
+    state = onboard.read_state(_hermes_command(), HERMES_HOME) if hermes else {}
+    return (onboard.next_step(hermes=hermes, key=key, gateway=gateway, state=state),
+            state, hermes, gateway)
+
+
+def _log_setup(event: str) -> None:
+    """One line per setup step in herald/setup.log. Never a key, token or link."""
+    import time  # noqa: PLC0415
+    try:
+        path = HERMES_HOME / "herald" / "setup.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {event}\n")
+    except OSError:
+        pass
+
+
+def _hermes_run(hermes, *argv: str, timeout: int = 180) -> subprocess.CompletedProcess:
+    return subprocess.run([hermes.launcher, *argv], capture_output=True, text=True,
+                          timeout=timeout, check=False, stdin=subprocess.DEVNULL,
+                          env=dict(os.environ, HERMES_HOME=str(HERMES_HOME)))
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
-    """``herald-tunnel setup``: register this machine, write config, install skills and the service."""
+    """``herald-tunnel setup``: make this computer's Hermes reachable from the
+    Herald app and show the pairing code.
+
+    Works on a Hermes that was installed and never configured: it creates the
+    API key, turns on what creating agents from the phone needs, and starts
+    Hermes' gateway, asking before each change (``--yes`` answers yes,
+    ``--dry-run`` only prints). Once the computer is registered it always ends
+    with the pairing code, also when no agent can answer yet, and says what is
+    still missing. Exit codes: 0 pairing code shown; 1 a step was declined or
+    failed; 3 Hermes is not installed; 4 Hermes is too old.
+    """
+    from . import onboard  # noqa: PLC0415
     relay_url = (args.relay_url or _read_yaml_config().get("relay_url")
                  or DEFAULT_RELAY).rstrip("/")
+    dry = getattr(args, "dry_run", False)
+    yes = getattr(args, "yes", False)
+    local = os.getenv("HERALD_LOCAL_HERMES_URL", "http://127.0.0.1:8642")
+    if dry:
+        _say("DRY RUN: nothing is written, started or registered.\n")
 
+    # 1. Hermes itself. Herald never installs it.
+    hermes = onboard.find_hermes()
+    if hermes is None:
+        if not dry:
+            _log_setup("stop hermes_not_found")
+        print(onboard.no_hermes_screen(
+            HERMES_HOME, port_answers=onboard.gateway_state(local, "") != "down"), file=sys.stderr)
+        return 3
+    _say(f"Hermes {onboard.version_text(hermes.version)} found: {hermes.launcher}")
+    if hermes.too_old:
+        if not dry:
+            _log_setup(f"stop hermes_too_old {onboard.version_text(hermes.version)}")
+        print(f"\nHermes {onboard.version_text(hermes.version)} is too old for Herald (it needs "
+              f"{onboard.version_text(onboard.MIN_HERMES)} or newer).\n"
+              "Update it with:  hermes update\nthen run:        herald-tunnel setup", file=sys.stderr)
+        return 4
+    if hermes.newer_than_tested:
+        _say(f"note: this Bridge was tested up to Hermes {onboard.TESTED_HERMES[0]}."
+             f"{onboard.TESTED_HERMES[1]}; a feature that newer Hermes changed turns itself off.")
+
+    # 2. The key apps use. Created here when missing; never rotated, never printed.
     key = _api_key()
-    if not key:
-        print(f"ERROR: no API_SERVER_KEY in {HERMES_HOME}/.env — is the Hermes "
-              "api_server platform configured on this machine?", file=sys.stderr)
-        return 1
+    minted = False
+    if not onboard.usable_key(key):
+        if not onboard.confirm("Hermes has no API key for apps yet. Create one in "
+                               f"{HERMES_HOME}/.env?", assume_yes=yes or dry):
+            print(f"ERROR: no API_SERVER_KEY in {HERMES_HOME}/.env. Run `herald-tunnel setup "
+                  "--yes` to create one and start what is needed, or `herald-tunnel setup "
+                  "--dry-run` to see every change first.", file=sys.stderr)
+            return 1
+        minted = True
+        if dry:
+            _say(f"would write: API_SERVER_KEY (a new random key) to {HERMES_HOME}/.env, mode 600")
+        else:
+            onboard.mint_api_key(HERMES_HOME)
+            key = _api_key()
+            _log_setup("api_key created")
+            _say(f"API key created in {HERMES_HOME}/.env (not shown)")
 
-    if _move_before_setup(args):
+    if not dry and _move_before_setup(args):
         return 0  # not reached: setup re-ran from ~/.herald-relay
 
+    # 3. Creating agents from the phone needs named profiles served on one port.
+    state = onboard.read_state(_hermes_command(), HERMES_HOME)
+    changed_config = False
+    if state.get("can_create") and state.get("multiplex") is False:
+        if onboard.confirm("Let Herald create agents on this computer from your phone? "
+                           "(turns on Hermes' gateway.multiplex_profiles)", assume_yes=yes or dry):
+            if dry:
+                _say("would run: hermes config set gateway.multiplex_profiles true")
+            else:
+                done = _hermes_run(hermes, "config", "set", "gateway.multiplex_profiles", "true")
+                changed_config = done.returncode == 0
+                _log_setup(f"multiplex_profiles set rc={done.returncode}")
+                _say("agents can be created from the phone (gateway.multiplex_profiles on)"
+                     if changed_config else
+                     "WARNING: could not turn on gateway.multiplex_profiles; "
+                     "agents can't be created from the phone yet")
+        else:
+            _say("left off: agents can't be created from the phone")
+
+    # 4. Hermes' gateway. Started when it is down; a running one is only
+    #    restarted when someone at the keyboard says so.
+    gateway = onboard.gateway_state(local, "" if dry and minted else key)
+    if gateway == "down":
+        if onboard.confirm("Hermes' gateway isn't running. Start it now?", assume_yes=yes or dry):
+            if dry:
+                _say("would start Hermes' gateway: `hermes gateway install` and `hermes gateway "
+                     "start`, or a background\n  `hermes gateway run` where there are no user services")
+            else:
+                how = onboard.start_gateway(hermes, HERMES_HOME)
+                gateway = onboard.wait_for_gateway(local, key)
+                _log_setup(f"gateway start how={how} state={gateway}")
+                if gateway == "ok" and how == "background":
+                    _say("Hermes' gateway started in the background. This computer has no user "
+                         "services (systemd), so after a\n  restart start it again with: "
+                         "hermes gateway run")
+                elif gateway == "ok":
+                    _say("Hermes' gateway started (Hermes' own background service)")
+                else:
+                    _say("WARNING: Hermes' gateway did not come up. Start it yourself with: "
+                         f"hermes gateway run\n  (its log: {HERMES_HOME}/logs/gateway.log)")
+        else:
+            _say("Hermes' gateway is not running. Start it with: hermes gateway run")
+    elif gateway != "ok" or changed_config:
+        # It runs, with the settings from before this setup.
+        if not dry and sys.stdin.isatty() and onboard.confirm(
+                "Hermes' gateway must restart to load the new settings. Restart it now? "
+                "Anything your agents are doing is interrupted.", assume_yes=False, default=False):
+            _hermes_run(hermes, "gateway", "restart")
+            gateway = onboard.wait_for_gateway(local, key)
+            _log_setup(f"gateway restart state={gateway}")
+        else:
+            _say("One more step: Hermes' gateway must restart to load the new settings.\n"
+                 "  From a normal terminal (not from inside a Hermes chat): hermes gateway restart")
+
+    if dry:
+        existing = _read_yaml_config().get("device_token", "")
+        _say("would keep: the existing device token" if existing and not args.new_token else
+             f"would register: this computer with {relay_url}")
+        _say(f"would write: herald.relay_url and herald.device_token in {HERMES_HOME}/config.yaml")
+        _say("would install: Herald's skills into this Hermes, and the tunnel service (a systemd "
+             "user unit, or a\n  background process kept up by a Hermes scheduled check)")
+        _say("would show: the pairing QR code and link")
+        _say("\nDry run finished. Nothing was changed.")
+        return 0
+
+    # 5. Register with the relay, write config, install skills and the service.
     existing = _read_yaml_config().get("device_token", "")
     if existing and not args.new_token:
         token = existing
-        print(f"device token: {token} (existing — pass --new-token to replace)")
+        print("device token: kept (pass --new-token to replace)")
     else:
-        token = _register_device(relay_url, args.label)
-        print(f"device token: {token} (registered)")
+        try:
+            token = _register_device(relay_url, args.label)
+        except (OSError, ValueError) as e:
+            _log_setup(f"stop register_failed {type(e).__name__}")
+            print(f"ERROR: could not reach the relay at {relay_url} ({type(e).__name__}). "
+                  "Check this computer's internet connection (behind a proxy, set HTTPS_PROXY), "
+                  "then run `herald-tunnel setup` again.", file=sys.stderr)
+            return 1
+        print("device token: registered")
 
     _write_yaml_config(relay_url, token)
     print(f"config written: {HERMES_HOME}/config.yaml (herald.relay_url, herald.device_token)")
     _install_skills()
+    _log_setup("registered config_written")
 
     if args.no_systemd:
         print("\nRun the tunnel with: herald-tunnel run")
-        return 0
-
-    if not _has_user_systemd():
+    elif not _has_user_systemd():
         # Containers and many hosted agents: no systemd. Start now, and let
         # Hermes' scheduler bring the tunnel back after restarts.
         if not _tunnel_running():
@@ -248,21 +415,86 @@ def cmd_setup(args: argparse.Namespace) -> int:
         kept = _install_keepalive()
         print("tunnel started" + (" (kept running by a Hermes scheduled check every minute)"
                                   if kept else ""))
-        print("\nVerify end-to-end with: herald-tunnel status")
-        return 0
+    else:
+        exec_start = _self_exec() + " run"
+        unit_dir = Path.home() / ".config/systemd/user"
+        unit_dir.mkdir(parents=True, exist_ok=True)
+        (unit_dir / UNIT_NAME).write_text(UNIT_TEMPLATE.format(exec_start=exec_start))
+        for cmd in (["systemctl", "--user", "daemon-reload"],
+                    ["systemctl", "--user", "enable", "--now", UNIT_NAME]):
+            subprocess.run(cmd, check=False)
+        print(f"systemd user unit installed and started: {UNIT_NAME}")
+        print("NOTE: user units stop at logout unless lingering is on:\n"
+              f"  sudo loginctl enable-linger {os.getenv('USER', '<user>')}")
 
-    exec_start = _self_exec() + " run"
-    unit_dir = Path.home() / ".config/systemd/user"
-    unit_dir.mkdir(parents=True, exist_ok=True)
-    (unit_dir / UNIT_NAME).write_text(UNIT_TEMPLATE.format(exec_start=exec_start))
-    for cmd in (["systemctl", "--user", "daemon-reload"],
-                ["systemctl", "--user", "enable", "--now", UNIT_NAME]):
-        subprocess.run(cmd, check=False)
-    print(f"systemd user unit installed and started: {UNIT_NAME}")
-    print("NOTE: user units stop at logout unless lingering is on:\n"
-          f"  sudo loginctl enable-linger {os.getenv('USER', '<user>')}")
-    print("\nVerify end-to-end with: herald-tunnel status")
+    # 6. Always: the pairing code, then what (if anything) is still missing.
+    _show_pairing(relay_url, token, key, qr=not getattr(args, "no_qr", False))
+    step = _readiness(key)[0]
+    _log_setup(f"done next_step={step}")
+    _say(f"\n{onboard.STEP_TEXT[step]}")
+    _say("Check any time with: herald-tunnel doctor")
     return 0
+
+
+def cmd_pair(args: argparse.Namespace) -> int:
+    """``herald-tunnel pair``: show the pairing QR code and link again."""
+    cfg = _read_yaml_config()
+    key, token = _api_key(), cfg.get("device_token", "")
+    if not key or not token:
+        print("This computer is not set up yet. Run: herald-tunnel setup", file=sys.stderr)
+        return 1
+    _show_pairing((cfg.get("relay_url") or DEFAULT_RELAY).rstrip("/"), token, key,
+                  qr=not args.no_qr)
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """``herald-tunnel doctor``: where this computer stands, one line per part,
+    and the single next step. Exit 0 only when an agent can answer."""
+    from . import bridge_update, onboard  # noqa: PLC0415
+    cfg = _read_yaml_config()
+    key = _api_key()
+    step, state, hermes, gateway = _readiness(key)
+    creds = state.get("has_model_credentials")
+    profiles = state.get("profiles")
+    can_create = bool(state.get("can_create") and state.get("multiplex"))
+    in_use = bool(profiles) or state.get("default_used") is True
+    rows = [
+        ("Herald Bridge", True, bridge_update.current_version()),
+        ("Hermes", hermes is not None and not hermes.too_old,
+         "not installed for this user" if hermes is None else
+         f"{onboard.version_text(hermes.version)} ({hermes.launcher})"
+         + (f", too old: needs {onboard.version_text(onboard.MIN_HERMES)}+"
+            if hermes.too_old else "")),
+        ("API key for apps", onboard.usable_key(key),
+         "present" if onboard.usable_key(key) else "missing"),
+        ("Hermes gateway", gateway == "ok",
+         {"ok": "running, accepts the key", "down": "not running",
+          "key_refused": "running, but it has not loaded the key (restart it)",
+          "no_api": "running without the API server (restart it)"}[gateway]),
+        ("Model", creds is True,
+         "unknown" if creds is None else
+         (f"configured ({state.get('model')})" if state.get("model") else "configured")
+         if creds else "none configured"),
+        ("Agents", in_use,
+         "unknown" if profiles is None else
+         (f"{len(profiles)} named" + (", default in use" if state.get("default_used") else ""))
+         if in_use else "none yet"),
+        ("Create agents from the phone", can_create, "on" if can_create else "off"),
+        ("Registered with the relay", bool(cfg.get("device_token")),
+         "yes" if cfg.get("device_token") else "no"),
+        ("Tunnel", _tunnel_running(), "running" if _tunnel_running() else "not running"),
+    ]
+    if getattr(args, "json", False):
+        print(json.dumps({
+            "next_step": step, "checks": {label: bool(ok) for label, ok, _ in rows},
+            "hermes_version": onboard.version_text(hermes.version) if hermes else None,
+            "has_model_credentials": creds}))
+    else:
+        for label, ok, detail in rows:
+            print(f"  {'OK' if ok else '--'}  {label}: {detail}")
+        print(f"\n{onboard.STEP_TEXT[step]}")
+    return 0 if step == "ready" else 1
 
 
 def _move_before_setup(args: argparse.Namespace, *, reexec=None) -> bool:
@@ -398,7 +630,7 @@ def cmd_selfcheck(args: argparse.Namespace) -> int:
     for mod in ("relay_client", "edge_tunnel", "local_screen", "local_passwords",
                 "local_bridge", "local_job_runs", "agent_info", "local_skills", "bridge_update", "plugin",
                 "migrate", "hermes_update", "secure_entry", "secure_entry_cli",
-                "local_model_default", "model_default_helper"):
+                "local_model_default", "model_default_helper", "onboard", "local_setup"):
         importlib.import_module(f"herald_relay.{mod}")
     import cryptography.hazmat.primitives.asymmetric.ed25519  # noqa: F401,PLC0415
     print(json.dumps({"version": bridge_update.current_version()}))
@@ -528,6 +760,13 @@ def cmd_status(args: argparse.Namespace) -> int:
     else:
         print("  FAIL  no device_token configured — run `herald-tunnel setup`")
         ok = False
+    try:
+        from . import onboard  # noqa: PLC0415
+        step = _readiness(_api_key())[0]
+        if step != "ready":
+            print(f"  NOTE  {onboard.STEP_TEXT[step]}")
+    except Exception:  # noqa: BLE001  the summary must never break the checks above
+        pass
     return 0 if ok else 1
 
 
@@ -561,11 +800,7 @@ def _hermes_python() -> str:
     # PATH first, then where Hermes' installer puts things: a service or a
     # non-login shell often has no ~/.local/bin on PATH (seen on a real box:
     # "hermes_not_found" with Hermes installed and running).
-    launcher = shutil.which("hermes") or next(
-        (str(c) for c in (Path.home() / ".local/bin/hermes",
-                          Path.home() / ".hermes/hermes-agent/venv/bin/hermes",
-                          Path("/usr/local/bin/hermes"))
-         if os.access(c, os.X_OK)), "")
+    launcher = next(iter(_hermes_launchers()), "")
     if launcher:
         real = Path(launcher).resolve()
         cands += [str(real.parent / "python"), str(real.parent / "python3")]
@@ -611,16 +846,8 @@ _cmd_cache: dict = {"at": 0.0, "cmd": []}
 
 
 def _hermes_launchers() -> list[str]:
-    import shutil  # noqa: PLC0415
-    out = [shutil.which("hermes") or ""]
-    out += [str(c) for c in (Path.home() / ".local/bin/hermes",
-                             Path.home() / ".hermes/hermes-agent/.hermes/bin/hermes",
-                             Path("/usr/local/bin/hermes"))]
-    seen: list[str] = []
-    for c in out:
-        if c and c not in seen and os.access(c, os.X_OK):
-            seen.append(c)
-    return seen
+    from . import onboard  # noqa: PLC0415
+    return onboard.launcher_candidates()
 
 
 def _runtime_command() -> list[str]:
@@ -708,7 +935,21 @@ def main() -> int:
                          help="register a fresh device token even if one exists")
     p_setup.add_argument("--no-systemd", action="store_true",
                          help="only write config; do not install the systemd unit")
+    p_setup.add_argument("--yes", "-y", action="store_true",
+                         help="answer yes to every question (create the API key, start Hermes' gateway)")
+    p_setup.add_argument("--dry-run", action="store_true",
+                         help="show every change without making it")
+    p_setup.add_argument("--no-qr", action="store_true",
+                         help="print the pairing link without the QR code")
     p_setup.set_defaults(func=cmd_setup)
+
+    p_pair = sub.add_parser("pair", help="show the pairing QR code and link again")
+    p_pair.add_argument("--no-qr", action="store_true", help="print the link without the QR code")
+    p_pair.set_defaults(func=cmd_pair)
+
+    p_doc = sub.add_parser("doctor", help="what works, what is missing, and the next step")
+    p_doc.add_argument("--json", action="store_true", help="one machine-readable line")
+    p_doc.set_defaults(func=cmd_doctor)
 
     p_run = sub.add_parser("run", help="run the tunnel in the foreground")
     p_run.set_defaults(func=cmd_run)
