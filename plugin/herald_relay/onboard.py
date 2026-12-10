@@ -395,7 +395,7 @@ def no_hermes_screen(hermes_home: Path, *, port_answers: bool = False) -> str:
         "project by Nous Research (Herald is not affiliated with it), and Herald Bridge does",
         "not install it for you. Three steps:",
         "",
-        "  1. Install Hermes with its own installer (needs git and curl; a few minutes, ~2 GB):",
+        "  1. Install Hermes with its own installer (needs git and curl; allow several GB of disk):",
         "",
         f"       {HERMES_INSTALL}",
         "",
