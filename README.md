@@ -177,4 +177,4 @@ Bug reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBU
 
 ## License
 
-This project is released under the [MIT License](LICENSE).
+This repository has no top-level license file yet. Until the maintainer adds one, the default copyright rules apply; opening a source repository is not itself a grant to use, modify or redistribute it.
