@@ -54,7 +54,7 @@ jobs:
     outputs:
       package: ${{ steps.pick.outputs.package }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -115,7 +115,7 @@ jobs:
             if /tmp/t/bin/hermes-herald; then echo "placeholder must exit 1"; exit 1; fi
             if /tmp/t/bin/python -c "import hermes_herald"; then echo "import must fail"; exit 1; fi
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -132,7 +132,7 @@ jobs:
     permissions:
       id-token: write  # OIDC token for PyPI Trusted Publishing
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
