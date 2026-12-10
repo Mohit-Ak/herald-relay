@@ -15,17 +15,17 @@ dependencies = [
     # tunnel_cli reads/writes the herald.* block of ~/.hermes/config.yaml.
     # Hermes installs always have PyYAML, but `pip install hermes-herald` on a
     # bare box must not fail at `herald-tunnel setup` with ModuleNotFoundError.
-    "pyyaml>=6.0",
+    "pyyaml>=6.0.4",
     # bridge_update.py: Ed25519 check of the signed release manifest before
     # Herald Bridge installs an update of itself (herald#505).
-    "cryptography>=42",
+    "cryptography>=51.0.1",
 ]
 
 [project.optional-dependencies]
 # The test suite: `pip install -e "plugin[dev]"`. Without pytest-asyncio the
 # async tests are collected and fail with "async def functions are not
 # natively supported".
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21"]
+dev = ["pytest>=8", "pytest-asyncio>=1.5.0", "respx>=0.23.1"]
 
 [project.scripts]
 herald-tunnel = "herald_relay.tunnel_cli:main"
