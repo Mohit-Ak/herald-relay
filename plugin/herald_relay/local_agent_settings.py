@@ -17,6 +17,9 @@ _AVATAR_MAX = 512 * 1024
 _AVATAR_MIME = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp'}
 _HELPER = Path(__file__).with_name('agent_settings_helper.py')
 _LOCK = asyncio.Lock()
+_NAME = re.compile(r'[A-Za-z0-9_./:-]{1,100}')
+# One request may flip a whole group, or everything a search found.
+_BULK_MAX = 1000
 
 
 def route(path: str):
@@ -125,8 +128,14 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
                 return 422, {'error': 'invalid', 'message': 'Keep the description to one short line.'}
             job = {'op': 'description', 'profile': profile,
                    'description': ' '.join(body['description'].split())}
+        elif (set(body) == {'kind', 'names', 'enabled'} and body['kind'] in ('skill', 'toolset')
+              and isinstance(body['names'], list) and 1 <= len(body['names']) <= _BULK_MAX
+              and all(isinstance(n, str) and _NAME.fullmatch(n) for n in body['names'])
+              and type(body['enabled']) is bool):
+            job = {'op': 'bulk', 'profile': profile, 'kind': body['kind'],
+                   'names': body['names'], 'enabled': body['enabled']}
         elif (set(body) == {'kind', 'name', 'enabled'} and body['kind'] in ('skill', 'toolset', 'mcp')
-              and isinstance(body['name'], str) and re.fullmatch(r'[A-Za-z0-9_./:-]{1,100}', body['name'])
+              and isinstance(body['name'], str) and _NAME.fullmatch(body['name'])
               and type(body['enabled']) is bool):
             job = {'op': body['kind'], 'profile': profile,
                    'name': body['name'], 'enabled': body['enabled']}
