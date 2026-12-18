@@ -515,7 +515,7 @@ wheels = [
 
 [[package]]
 name = "hermes-herald"
-version = "0.9.10"
+version = "0.9.11"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
@@ -535,7 +535,7 @@ dev = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.10.0" },
     { name = "cryptography", specifier = ">=51.0.1" },
-    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "httpx", specifier = ">=0.27.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=1.5.0" },
     { name = "pyyaml", specifier = ">=6.0.4" },
