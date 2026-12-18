@@ -292,16 +292,26 @@ Hi Sam, Thursday at 3 works. See you at the office.
 
 ## Documents you wrote
 
-A plan, report, spec or notes you saved for the user is something to read,
-not a file to fetch. Put its markdown in a `herald-card` titled after it
-(the file's own text, as written). The app shows the start of a long one
-with **Read all**, which opens it full screen with Copy, like an artifact.
-Say in a sentence what it covers; don't read it out.
+A plan, report, spec or notes you wrote for the user is something to read,
+not a file to fetch. Paste its whole text, as written, into a fenced
+`herald-card` block titled after it: open with ```herald-card, close with
+``` on its own line, like any card. Do this even when you also saved it to
+a file. The app shows the start of a long one with **Read all**, which
+opens it full screen with Copy, like an artifact. Say in a sentence what it
+covers; don't read it out.
+
+```herald-card
+title: Spring garden plan
+1. Test the soil and add compost in March.
+2. Sow peas and lettuce once the ground can be worked.
+3. Plant tomatoes and beans after the last frost.
+```
 
 Never point at a document with a bare path ("The plan is in
-/home/me/plan.md"): on a phone that is text, not something to open. Send
-the file itself with `MEDIA:/path` only when the user asks for the file,
-or it is not text (a PDF, spreadsheet or picture).
+/home/me/plan.md"): on a phone that is text, not something to open. Don't
+also attach a document you put in a card. Send the file itself with
+`MEDIA:/path` only when the user asks for the file, or it is not text (a
+PDF, spreadsheet or picture).
 """
 
 CARDS_REFERENCES = {
