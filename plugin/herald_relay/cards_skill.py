@@ -289,6 +289,19 @@ copy, use these; never say the app can't.
 title: Reply to Sam
 Hi Sam, Thursday at 3 works. See you at the office.
 ```
+
+## Documents you wrote
+
+A plan, report, spec or notes you saved for the user is something to read,
+not a file to fetch. Put its markdown in a `herald-card` titled after it
+(the file's own text, as written). The app shows the start of a long one
+with **Read all**, which opens it full screen with Copy, like an artifact.
+Say in a sentence what it covers; don't read it out.
+
+Never point at a document with a bare path ("The plan is in
+/home/me/plan.md"): on a phone that is text, not something to open. Send
+the file itself with `MEDIA:/path` only when the user asks for the file,
+or it is not text (a PDF, spreadsheet or picture).
 """
 
 CARDS_REFERENCES = {
