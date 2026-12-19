@@ -4,28 +4,28 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hermes-herald"
-version = "0.9.10"
+version = "0.9.13"
 description = "Herald Relay plugin for Hermes — voice-first AI on mobile"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27.0",
     # edge_tunnel.py: one WebSocket to the Herald edge relay.
-    "aiohttp>=3.10.0",
+    "aiohttp>=3.14.5",
     # tunnel_cli reads/writes the herald.* block of ~/.hermes/config.yaml.
     # Hermes installs always have PyYAML, but `pip install hermes-herald` on a
     # bare box must not fail at `herald-tunnel setup` with ModuleNotFoundError.
-    "pyyaml>=6.0",
+    "pyyaml>=6.0.4",
     # bridge_update.py: Ed25519 check of the signed release manifest before
     # Herald Bridge installs an update of itself (herald#505).
-    "cryptography>=42",
+    "cryptography>=51.0.1",
 ]
 
 [project.optional-dependencies]
 # The test suite: `pip install -e "plugin[dev]"`. Without pytest-asyncio the
 # async tests are collected and fail with "async def functions are not
 # natively supported".
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21"]
+dev = ["pytest>=9.2.0", "pytest-asyncio>=1.5.0", "respx>=0.23.1"]
 
 [project.scripts]
 herald-tunnel = "herald_relay.tunnel_cli:main"

@@ -90,12 +90,13 @@ plain card, so never send the same card twice.
 - `copy.text` a draft or text the user will copy or forward; needs title, text
 - `decision.choices` 2-6 options to pick from, each with a one-line trade-off; needs question, options
 - `decision.compare` 2-4 options side by side on the same rows; needs title, options, rows
-- `decision.confirm` about to do something that needs an explicit OK; needs action, confirm_label
+- `decision.confirm` about to do something that needs an explicit OK (set destructive: true when it deletes or can't be undone); needs action, confirm_label
 - `decision.proscons` pros and cons of one option; needs option, pros, cons
 - `task.checklist` a checklist with ticks; needs title, items
 - `task.done` what you finished: summary, changes, links, next step; needs title, summary
 - `task.failed` something failed: what, why, retry or alternative; needs title, error
 - `task.progress` a long task's steps, step N of M; needs title, steps
+- `task.result` a completed or failed task with exactly one safe next action; needs title, summary, status, action
 - `task.subagents` several agents working in parallel and their state; needs title, agents
 
 **Your machine** (references/system.md)
@@ -231,7 +232,6 @@ then follow them exactly. In short: `Image{url, description, variant?, fit?}`
 tool result (never built, guessed, or carrying the user's data), and
 `description` (what the picture shows) is required. At most 12 per card.
 Never `Video` or `AudioPlayer`: put a link in a `herald-links` block instead.
-Without those rules in the instructions, no images: the app can't show them.
 
 Comparison:
 
@@ -284,10 +284,38 @@ button. Commands and code go in ordinary fenced code
 blocks, which get a Copy button too. When asked for a card or something to
 copy, use these; never say the app can't.
 
+Put each value the user may need to copy or type (a confirmation phrase,
+code, amount, account or reference number, address, command, file path, or
+URL to paste) in its own inline backticks, never the whole sentence; the app
+makes each one tap-to-copy. When speaking, say the value without backticks.
+
 ```herald-card
 title: Reply to Sam
 Hi Sam, Thursday at 3 works. See you at the office.
 ```
+
+## Documents you wrote
+
+A plan, report, spec or notes you wrote for the user is something to read,
+not a file to fetch. Paste its whole text, as written, into a fenced
+`herald-card` block titled after it: open with ```herald-card, close with
+``` on its own line, like any card. Do this even when you also saved it to
+a file. The app shows the start of a long one with **Read all**, which
+opens it full screen with Copy, like an artifact. Say in a sentence what it
+covers; don't read it out.
+
+```herald-card
+title: Spring garden plan
+1. Test the soil and add compost in March.
+2. Sow peas and lettuce once the ground can be worked.
+3. Plant tomatoes and beans after the last frost.
+```
+
+Never point at a document with a bare path ("The plan is in
+/home/me/plan.md"): on a phone that is text, not something to open. Don't
+also attach a document you put in a card. Send the file itself with
+`MEDIA:/path` only when the user asks for the file, or it is not text (a
+PDF, spreadsheet or picture).
 """
 
 CARDS_REFERENCES = {
@@ -348,7 +376,7 @@ Fields:
 
 ## decision.confirm (Confirm action)
 
-Use for about to do something that needs an explicit OK.
+Use for about to do something that needs an explicit OK (set destructive: true when it deletes or can't be undone).
 
 Fields:
 
@@ -359,9 +387,10 @@ Fields:
   - label*: text ≤40
   - value*: text ≤80
 - cancel_label: text ≤50
+- destructive: boolean
 
 ```herald-ui
-{"template":"decision.confirm@1","speech":"About to Delete 14 Docker images. Should I go ahead?","data":{"action":"Delete 14 Docker images","detail":"They are not used by any container. This can't be undone.","impact":[{"label":"Space freed","value":"29 GB"},{"label":"Containers affected","value":"None"}],"confirm_label":"Delete the 14 images","cancel_label":"Keep them"}}
+{"template":"decision.confirm@1","speech":"About to Delete 14 Docker images. Should I go ahead?","data":{"action":"Delete 14 Docker images","detail":"They are not used by any container. This can't be undone.","impact":[{"label":"Space freed","value":"29 GB"},{"label":"Containers affected","value":"None"}],"confirm_label":"Delete the 14 images","cancel_label":"Keep them","destructive":true}}
 ```
 
 ## decision.proscons (Pros and cons)
@@ -448,6 +477,24 @@ Fields:
 
 ```herald-ui
 {"template":"task.progress@1","speech":"Release 2.4 is on step 2 of 4.","data":{"title":"Release 2.4","step":2,"total":4,"percent":45,"eta":"6 min","steps":[{"title":"Run tests","status":"done","detail":"412 passed"},{"title":"Build the app","status":"running","detail":"Android, release"}]}}
+```
+
+## task.result (Task result)
+
+Use for a completed or failed task with exactly one safe next action.
+
+Fields:
+
+- title*: text ≤80
+- summary*: text ≤240
+- status*: one of done|failed
+- action*: object
+  - label*: text ≤48
+  - url: text ≤500
+- detail: text ≤200
+
+```herald-ui
+{"template":"task.result@1","speech":"Tests finished: All 40 checks passed.","data":{"title":"Tests finished","summary":"All 40 checks passed.","status":"done","action":{"label":"Open report","url":"https://example.com/report"},"detail":"Results are ready to review."}}
 ```
 
 ## task.subagents (Sub-agents)
