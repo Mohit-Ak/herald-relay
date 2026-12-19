@@ -58,6 +58,92 @@ def _mcp_servers(cfg: dict) -> list[dict]:
             for name, entry in sorted(servers.items()) if isinstance(entry, dict)][:200]
 
 
+# Toolsets that run commands or drive the machine: the phone marks them so a
+# person sees what they are switching on.
+_CAUTION_TOOLSETS = {'terminal', 'code_execution', 'computer_use'}
+# Not required by Hermes (nothing is), but an agent without them can do very
+# little, so the phone asks before turning one off.
+_ESSENTIAL_TOOLSETS = {'skills', 'terminal', 'file'}
+_DESCRIPTION_MAX = 300
+_TOOLS_MAX = 60
+
+
+def _one_line(text, limit: int = _DESCRIPTION_MAX) -> str:
+    flat = ' '.join(str(text or '').split())
+    return flat if len(flat) <= limit else flat[:limit - 1].rstrip() + '…'
+
+
+def _skill_extras() -> tuple[dict, set, set, set]:
+    """(usage, bundled, hub, external) from Hermes' own skill records; empty on a Hermes without them."""
+    try:
+        from tools.skill_usage import (_external_skill_names, _read_bundled_names,
+                                       _read_hub_installed_names, load_usage)
+        bundled, hub = set(_read_bundled_names()), set(_read_hub_installed_names())
+        return load_usage(), bundled, hub, set(_external_skill_names()) - bundled - hub
+    except Exception:
+        return {}, set(), set(), set()
+
+
+def _skill_rows(skills: list, disabled: set) -> list[dict]:
+    """Each skill with what a person needs to pick it out of a hundred:
+    what it does, its group, where it came from and when it was last used."""
+    usage, bundled, hub, external = _skill_extras()
+    known = bool(bundled or hub or external)
+    rows = []
+    for s in skills:
+        name = s.get('name')
+        if not isinstance(name, str):
+            continue
+        row = {'name': name, 'enabled': name not in disabled,
+               'description': _one_line(s.get('description')),
+               'category': str(s.get('category') or '')[:80] or None}
+        if known:  # Hermes' own vocabulary: hub > bundled > external > agent
+            row['source'] = ('installed' if name in hub else 'built-in' if name in bundled
+                             else 'external' if name in external else 'user')
+        record = usage.get(name) if isinstance(usage, dict) else None
+        if isinstance(record, dict):
+            stamps = sorted(str(v) for v in (record.get('last_used_at'), record.get('last_viewed_at')) if v)
+            if stamps:
+                row['last_used'] = stamps[-1][:40]
+            try:
+                row['uses'] = max(0, int(record.get('use_count') or 0) + int(record.get('view_count') or 0))
+            except (TypeError, ValueError):
+                pass
+        rows.append(row)
+    return rows[:1000]
+
+
+def _toolset_rows(toolsets: list, enabled_tools: set) -> list[dict]:
+    """Each toolset with its description, the tools inside it and its default."""
+    try:
+        from hermes_cli.tools_config import CONFIGURABLE_TOOLSETS, _DEFAULT_OFF_TOOLSETS
+        builtin, default_off = {key for key, _, _ in CONFIGURABLE_TOOLSETS}, set(_DEFAULT_OFF_TOOLSETS)
+    except ImportError:
+        builtin, default_off = None, None
+    try:
+        from toolsets import resolve_toolset
+    except ImportError:
+        resolve_toolset = None
+    rows = []
+    for key, label, description in toolsets:
+        row = {'name': key, 'label': label, 'enabled': key in enabled_tools,
+               'description': _one_line(description)}
+        if resolve_toolset is not None:
+            try:
+                row['tools'] = sorted({str(t) for t in resolve_toolset(key)})[:_TOOLS_MAX]
+            except Exception:
+                pass
+        if builtin is not None:
+            row['source'] = 'built-in' if key in builtin else 'plugin'
+            row['default'] = key not in default_off
+        if key in _CAUTION_TOOLSETS:
+            row['caution'] = True
+        if key in _ESSENTIAL_TOOLSETS:
+            row['essential'] = True
+        rows.append(row)
+    return rows
+
+
 def _avatar_file(home: Path):
     for ext in _AVATAR_EXTS:
         path = home / 'assets' / f'avatar.{ext}'
@@ -150,10 +236,10 @@ def run(job: dict) -> dict:
             'soul': soul,
             'created_by_herald': (home / MARKER).is_file() if profile != 'default' else False,
             'can_delete': profile != 'default',
-            'skills': [{'name': s['name'], 'enabled': s['name'] not in disabled}
-                       for s in skills if isinstance(s.get('name'), str)][:1000],
-            'toolsets': [{'name': key, 'label': label, 'enabled': key in enabled_tools}
-                         for key, label, _ in toolsets],
+            # Additive: an older app reads name/label/enabled and ignores the rest.
+            'skills': _skill_rows(skills, disabled),
+            'toolsets': _toolset_rows(toolsets, enabled_tools),
+            'features': ['details', 'bulk'],
             'mcp_servers': _mcp_servers(_raw_config()),
             'has_avatar': _avatar_file(home)[0] is not None,
             **_description(home),
@@ -229,6 +315,26 @@ def run(job: dict) -> dict:
             (tools.add if enabled else tools.discard)(name)
             _save_platform_tools(cfg, 'api_server', tools)
         return {'saved': True}
+    if op == 'bulk':
+        # Many switches in one Hermes start (one start costs about a second).
+        # All or nothing: an unknown name changes nothing.
+        kind, wanted, enabled = job['kind'], list(dict.fromkeys(job['names'])), job['enabled']
+        if kind == 'skill':
+            names = {s['name'] for s in find_all_skills(skip_disabled=True)}
+            if not set(wanted) <= names:
+                raise ValueError('One of these skills is not installed.')
+            from hermes_cli.skills_config import save_disabled_skills
+            disabled = get_disabled_skills(cfg)
+            disabled = disabled - set(wanted) if enabled else disabled | set(wanted)
+            save_disabled_skills(cfg, disabled)
+        else:
+            names = {key for key, _, _ in _get_effective_configurable_toolsets()}
+            if not set(wanted) <= names:
+                raise ValueError('One of these toolsets is not available.')
+            tools = set(_get_platform_tools(cfg, 'api_server')) & names
+            tools = tools | set(wanted) if enabled else tools - set(wanted)
+            _save_platform_tools(cfg, 'api_server', tools)
+        return {'saved': True, 'count': len(wanted)}
     if op == 'mcp':
         from hermes_cli.config import save_config
         raw = _raw_config(for_write=True)

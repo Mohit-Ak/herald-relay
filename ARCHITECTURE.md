@@ -104,7 +104,7 @@ A door is a path under `/_herald/` (plus `/api/soul` and `/v1/skills`) that the 
 | `secure_entry.py` | `/_herald/secure-entry` | Type one password in the app, encrypted end to end |
 | `local_bridge.py` | `/_herald/bridge` | Bridge version and "update now" |
 | `local_profiles.py` | `/_herald/profiles` | Create a named Hermes profile |
-| `local_agent_settings.py` | `/_herald/agent-settings` | Persona, skills and toolsets of a profile |
+| `local_agent_settings.py` | `/_herald/agent-settings` | Persona, skills, toolsets and MCP servers of a profile; GET lists each skill/toolset with description, group, source and last use; PATCH `{kind, names[], enabled}` switches many in one Hermes start |
 | `local_model_default.py` | `/_herald/model-default` | A profile's default model |
 | `local_context.py`, `local_session_branch.py` | `/_herald/sessions` | Context breakdown, and a branch of a conversation |
 | `local_session_notes.py` | `/_herald/session-notes` | Add a scheduled job's result to a chat |
