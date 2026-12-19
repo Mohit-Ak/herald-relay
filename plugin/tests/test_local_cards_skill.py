@@ -69,3 +69,20 @@ def test_startup_refreshes_bundled_skills_once_per_bridge_version(tmp_path, monk
     monkeypatch.setattr(herald_relay, "__version__", "0.0.1")
     local_skills.sync_on_startup(tmp_path, command="herald-tunnel")
     assert installed.read_text() == local_skills.CARDS_SKILL
+
+
+def test_cards_skill_puts_copyable_values_in_inline_code(tmp_path):
+    """Herald makes inline `code` tap-to-copy. Bridge agents (who get only a
+    one-line hint per run) must learn from the skill to put each value the
+    user may copy or type in its own backticks, never the whole sentence,
+    and to speak it without them. Same sentence as herald's
+    rich_blocks.INLINE_COPY_RULE."""
+    local_skills.install(tmp_path)
+    for text in (local_skills.CARDS_SKILL,
+                 (tmp_path / "skills/herald/herald-cards/SKILL.md").read_text()):
+        flat = " ".join(text.split())
+        assert ("Put each value the user may need to copy or type (a confirmation "
+                "phrase, code, amount, account or reference number, address, command, "
+                "file path, or URL to paste) in its own inline backticks, never the "
+                "whole sentence; the app makes each one tap-to-copy. When speaking, say "
+                "the value without backticks.") in flat

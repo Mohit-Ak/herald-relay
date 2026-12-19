@@ -232,7 +232,6 @@ then follow them exactly. In short: `Image{url, description, variant?, fit?}`
 tool result (never built, guessed, or carrying the user's data), and
 `description` (what the picture shows) is required. At most 12 per card.
 Never `Video` or `AudioPlayer`: put a link in a `herald-links` block instead.
-Without those rules in the instructions, no images: the app can't show them.
 
 Comparison:
 
@@ -285,10 +284,38 @@ button. Commands and code go in ordinary fenced code
 blocks, which get a Copy button too. When asked for a card or something to
 copy, use these; never say the app can't.
 
+Put each value the user may need to copy or type (a confirmation phrase,
+code, amount, account or reference number, address, command, file path, or
+URL to paste) in its own inline backticks, never the whole sentence; the app
+makes each one tap-to-copy. When speaking, say the value without backticks.
+
 ```herald-card
 title: Reply to Sam
 Hi Sam, Thursday at 3 works. See you at the office.
 ```
+
+## Documents you wrote
+
+A plan, report, spec or notes you wrote for the user is something to read,
+not a file to fetch. Paste its whole text, as written, into a fenced
+`herald-card` block titled after it: open with ```herald-card, close with
+``` on its own line, like any card. Do this even when you also saved it to
+a file. The app shows the start of a long one with **Read all**, which
+opens it full screen with Copy, like an artifact. Say in a sentence what it
+covers; don't read it out.
+
+```herald-card
+title: Spring garden plan
+1. Test the soil and add compost in March.
+2. Sow peas and lettuce once the ground can be worked.
+3. Plant tomatoes and beans after the last frost.
+```
+
+Never point at a document with a bare path ("The plan is in
+/home/me/plan.md"): on a phone that is text, not something to open. Don't
+also attach a document you put in a card. Send the file itself with
+`MEDIA:/path` only when the user asks for the file, or it is not text (a
+PDF, spreadsheet or picture).
 """
 
 CARDS_REFERENCES = {
