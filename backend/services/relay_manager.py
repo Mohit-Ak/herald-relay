@@ -77,7 +77,7 @@ class RelayManager:
         device_token: str,
         method: str,
         path: str,
-        body: dict | None,
+        body: dict | str | None,
         headers: dict,
         timeout: float = 60.0,
     ) -> AsyncGenerator[dict, None]:

@@ -20,12 +20,22 @@ import asyncio
 import json
 import os
 import logging
+import re
 from typing import NoReturn
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/hermes", tags=["hermes-proxy"])
 
 SSE_PATHS = {"/v1/runs", "/v1/chat/completions"}
+_AI_PAGE = re.compile(r"^(?:/p/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})?/_herald/ai/page(?:/(?:redeem|state|start|code))?/?$")
+
+def _ai_browser_path(method: str, path: str) -> bool:
+    """The sole keyless exception. The machine validates a one-use ticket and cookie."""
+    action = path.split("?", 1)[0]
+    if not _AI_PAGE.fullmatch(action):
+        return False
+    return (method == "GET" and action.rstrip('/').split('/')[-1] in {"page", "state"}
+            or method == "POST" and action.rstrip('/').split('/')[-1] in {"redeem", "start", "code"})
 
 # Request headers the relay is allowed to carry through to the caller's local
 # Hermes. Deliberately an allowlist, not a blocklist.
@@ -151,11 +161,32 @@ def _offline_response() -> NoReturn:
     )
 
 
+def _local_answer(method: str, path: str, status: int, body):
+    """Only the browser door can turn a device envelope into HTML/cookies."""
+    if isinstance(body, dict) and _ai_browser_path(method, path):
+        page = body.pop('__herald_page', None)
+        cookie = body.pop('__herald_cookie', None)
+        if page is not None or cookie:
+            h = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+                 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff'}
+            if cookie:
+                h['Set-Cookie'] = cookie
+            if page is not None:
+                h['Content-Security-Policy'] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"
+                return Response(content=page, media_type='text/html', status_code=status, headers=h)
+            return Response(content=json.dumps(body), media_type='application/json', status_code=status, headers=h)
+    safe = {'Cache-Control': 'no-store'} if '/_herald/ai/' in path else None
+    return Response(content=json.dumps(body), media_type='application/json', status_code=status,
+                    headers=safe)
+
 async def _proxy(token: str, method: str, path: str, body=None, headers: dict | None = None):
     """Single request/response round-trip over whichever transport is live."""
     if tunnel_mod.is_plugin_connected(token):
         try:
-            result = await tunnel_mod.forward_http(token, method, path, body, headers or {})
+            wire_body = body.decode('utf-8', 'strict') if isinstance(body, bytes) else body
+            result = await tunnel_mod.forward_http(token, method, path, wire_body, headers or {})
+        except UnicodeDecodeError:
+            raise HTTPException(400, detail={"error": "invalid_body"})
         except ConnectionError:
             _offline_response()
         except asyncio.TimeoutError:
@@ -166,24 +197,22 @@ async def _proxy(token: str, method: str, path: str, body=None, headers: dict | 
                     "message": "Local Hermes did not respond in time.",
                 },
             )
-        return Response(
-            content=json.dumps(result.get("body")),
-            media_type="application/json",
-            status_code=result.get("status", 200),
-        )
+        return _local_answer(method, path, result.get('status', 200), result.get('body'))
 
     if relay_manager.is_connected(token):
-        async for item in relay_manager.forward_request(token, method, path, body, headers or {}):
+        wire_body = body.decode('utf-8', 'strict') if isinstance(body, bytes) else body
+        async for item in relay_manager.forward_request(token, method, path, wire_body, headers or {}):
             if item.get("type") == "response":
-                return Response(
-                    content=json.dumps(item["body"]),
-                    media_type="application/json",
-                    status_code=item["status"],
-                )
+                return _local_answer(method, path, item['status'], item['body'])
 
     if await edge_client.is_online(token):
         try:
-            status, content, ctype = await edge_client.request(token, method, path, body, headers)
+            if _ai_browser_path(method, path):
+                status, content, ctype, safe_headers = await edge_client.request(
+                    token, method, path, body, headers, include_headers=True)
+            else:
+                status, content, ctype = await edge_client.request(token, method, path, body, headers)
+                safe_headers = {}
         except Exception as exc:  # noqa: BLE001
             logger.warning("[edge] %s %s failed: %s", method, path, exc)
             raise HTTPException(504, detail={"error": "hermes_timeout",
@@ -191,7 +220,7 @@ async def _proxy(token: str, method: str, path: str, body=None, headers: dict | 
         if status == 503:
             _offline_response()
         return Response(content=content, media_type=ctype.split(";")[0] or "application/json",
-                        status_code=status)
+                        status_code=status, headers=safe_headers)
     _offline_response()
 
 
@@ -387,13 +416,6 @@ async def device_scoped(device_token: str, full_path: str, request: Request):
     if not await _is_connected(device_token):
         _offline_response()
 
-    body = None
-    if request.method in ("POST", "PUT", "PATCH"):
-        try:
-            body = await request.json()
-        except Exception:
-            body = None
-
     path = "/" + full_path.lstrip("/")
     query = request.url.query
     if query:
@@ -403,6 +425,21 @@ async def device_scoped(device_token: str, full_path: str, request: Request):
         if kept:
             path = f"{path}?{kept}"
 
+    body = None
+    if request.method in ("POST", "PUT", "PATCH"):
+        if _ai_browser_path(request.method, path):
+            # Provider codes and one-use tickets are opaque to Herald's
+            # backend. Bound the byte stream; parse it only on the machine.
+            raw = await request.body()
+            if len(raw) > 4096:
+                raise HTTPException(413, detail={"error": "body_too_large"})
+            body = raw
+        else:
+            try:
+                body = await request.json()
+            except Exception:
+                body = None
+
     # SSE endpoints must stream, not buffer — a run's events arrive over the
     # life of the run and the client renders them incrementally.
     is_sse = full_path.rstrip("/") == "v1/runs" and request.method == "POST"
@@ -411,6 +448,12 @@ async def device_scoped(device_token: str, full_path: str, request: Request):
     # `herald-tunnel status` send no key.
     if request.method == "GET" and full_path.strip("/") == "health":
         headers = _caller_headers(request)
+    elif _ai_browser_path(request.method, path):
+        headers = _caller_headers(request)
+        for name in ("Cookie", "X-Herald-AI-CSRF"):
+            value = request.headers.get(name)
+            if value and len(value) <= 1024:
+                headers[name] = value
     else:
         headers = _keyed_headers(request)
     if is_sse:

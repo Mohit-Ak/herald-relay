@@ -85,8 +85,8 @@ def _content(body) -> Optional[bytes]:
 
 
 async def request(token: str, method: str, path: str, body=None,
-                  headers: Optional[dict] = None) -> tuple[int, bytes, str]:
-    """One buffered round trip. Returns (status, body_bytes, content_type)."""
+                  headers: Optional[dict] = None, *, include_headers: bool = False):
+    """One buffered round trip. Returns status, body, type (and safe response headers on request)."""
     h = dict(headers or {})
     if body is not None:
         h.setdefault("Content-Type", "application/json")
@@ -94,6 +94,11 @@ async def request(token: str, method: str, path: str, body=None,
                               headers=h, timeout=httpx.Timeout(60.0, connect=5.0))
     if r.status_code == 503:
         forget(token)
+    if include_headers:
+        safe = {k: v for k, v in r.headers.items() if k.lower() in {
+            'set-cookie', 'cache-control', 'referrer-policy', 'x-frame-options',
+            'content-security-policy', 'x-content-type-options'}}
+        return r.status_code, r.content, r.headers.get('content-type', 'application/json'), safe
     return r.status_code, r.content, r.headers.get("content-type", "application/json")
 
 

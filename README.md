@@ -11,28 +11,29 @@ This repository holds the open source half of [Herald](https://heraldbridge.dev)
 The Herald mobile app and the Herald backend that runs voice calls are closed source. They reach your agent only through the relay in this repository. See [How this relates to the Herald app](#how-this-relates-to-the-herald-app).
 
 ```
-Herald app ──HTTPS──▶ Herald Relay ◀──outbound SSE + POST── Herald Bridge ──HTTP──▶ Hermes
- (phone)              backend/                               plugin/               127.0.0.1:8642
+Herald app ──HTTPS──▶ Herald Relay ◀──outbound tunnel── Herald Bridge ──loopback HTTP──▶ Hermes
+ (phone)              backend/                             plugin/                  127.0.0.1:8642
                          │
-                         └── push notification (FCM) ──▶ phone
+                         └── push notification ──▶ phone
 ```
 
-The computer that runs Hermes makes every connection itself. Nothing listens on it. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
+The computer running Hermes opens the tunnel outbound; Hermes' API listens on loopback only. No public inbound port is needed. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
 ## Use it with the Herald app
 
-You need the Herald app and a Linux machine that runs Hermes with its API server turned on. The full guide is at [heraldbridge.dev/docs/setup](https://heraldbridge.dev/docs/setup). The short version:
+You need the Herald app and a Linux, macOS or WSL computer with a supported Hermes installation. Hermes can be installed but not configured yet; setup creates the pairing key and starts its gateway with your consent. If Hermes is missing, setup prints its official install instructions and leaves the computer unchanged. [Start from nothing](https://heraldbridge.dev/docs/start-from-nothing) explains both paths. The short version:
 
 ```bash
 python3 -m venv ~/.herald-relay
 ~/.herald-relay/bin/pip install -U herald-bridge
-~/.herald-relay/bin/herald-tunnel setup     # registers this machine, writes config, installs a systemd user unit
-~/.herald-relay/bin/herald-tunnel status    # checks local Hermes, the relay and the tunnel
+~/.herald-relay/bin/herald-tunnel setup     # confirm changes; prints a pairing QR and link
+~/.herald-relay/bin/herald-tunnel doctor    # next step: agent, AI provider or gateway
+~/.herald-relay/bin/herald-tunnel status    # checks local Hermes, relay and tunnel
 ```
 
 Install into `~/.herald-relay`. It is the only place where the Bridge can update itself. A Bridge installed anywhere else moves itself there on `setup` or on its next start.
 
-`setup` keeps an existing device token, so you can run it again safely. Pass `--new-token` to replace the token. User units stop at logout unless lingering is on: `sudo loginctl enable-linger $USER`.
+`setup --dry-run` previews the changes without installing anything, registering or touching Hermes. `setup` keeps an existing device token and key, so you can run it again safely. Use `herald-tunnel pair` to show the QR again. The pairing link contains an agent key: never share it publicly. Pass `--new-token` only when you intend to replace the token. On machines with systemd, user units stop at logout unless lingering is on: `sudo loginctl enable-linger $USER`.
 
 ## Quickstart from source
 
@@ -120,9 +121,9 @@ Set these in the environment or in `backend/.env` (see [backend/.env.example](ba
 
 ## Supported Hermes versions
 
-The Bridge is developed and tested against Hermes Agent 0.23. It needs the `api_server` platform with `API_SERVER_KEY` set. No minimum version is enforced in code.
+Herald targets the newest stable Hermes release plus the previous two minor release lines. As of December 10, 2026, those are 1.0, 0.23 and 0.22; this Bridge's bundled minimum is 0.22.0. A public `/version` policy can raise that minimum after compatibility testing. Setup refuses older Hermes with an update command. Install Hermes separately, in Hermes' own runtime; `herald-bridge` does not depend on or replace it. Newer releases are feature-probed, but a successful setup on an untested release is not proof that every door works. The latest-stable installer is maintained by [Nous Research](https://hermes-agent.nousresearch.com/docs/getting-started/installation); Herald never runs it silently and cannot roll it back after a failed prerequisite installation.
 
-Each feature that depends on newer Hermes code checks for it at run time. On an older Hermes that feature answers "unsupported" or 404, and the rest keeps working. From 0.9.0 the Bridge can also keep Hermes on a release that Herald has tested; see [plugin/README.md](plugin/README.md#herald-bridge-keeps-hermes-updated-090).
+`/_herald/capabilities` tells a paired phone whether this Hermes can create named profiles and whether it has a configured model. A named-profile key sees only that agent's status; only the default profile's key can create another profile. The phone uses the older connection flow when a Bridge predates this route. An OAuth sign-in page for local agents is **not included yet**; `hermes model` on that computer remains the fallback.
 
 ## Security model
 
@@ -176,4 +177,4 @@ Bug reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBU
 
 ## License
 
-This repository does not have a license file yet. Until the maintainer adds one, the default copyright rules apply: you may read and fork the code on GitHub, but you have no explicit permission to use, change or redistribute it.
+This repository has no top-level license file yet. Until the maintainer adds one, the default copyright rules apply; opening a source repository is not itself a grant to use, modify or redistribute it.

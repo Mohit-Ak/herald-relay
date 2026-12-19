@@ -155,7 +155,7 @@ async def forward_http(
     device_token: str,
     method: str,
     path: str,
-    body: dict | None = None,
+    body: dict | str | None = None,
     headers: dict | None = None,
     timeout: float = HTTP_FORWARD_TIMEOUT_S,
 ) -> dict:

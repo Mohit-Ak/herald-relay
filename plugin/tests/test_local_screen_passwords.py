@@ -40,10 +40,10 @@ def test_skills_install_into_the_hermes_home(tmp_path):
     assert len(list((tmp_path / "skills/herald").iterdir())) == 4
 
 
-def test_setup_installs_the_skills(tmp_path, monkeypatch):
+def test_setup_installs_the_skills(tmp_path, monkeypatch, offline_setup_hermes):
     h = tmp_path / ".hermes"
     h.mkdir()
-    (h / ".env").write_text("API_SERVER_KEY=k\n")
+    (h / ".env").write_text("API_SERVER_KEY=" + "k" * 32 + "\n")
     (h / "config.yaml").write_text("herald:\n  device_token: tok\n  relay_url: https://r\n")
     monkeypatch.setattr(tunnel_cli, "HERMES_HOME", h)
     import argparse
