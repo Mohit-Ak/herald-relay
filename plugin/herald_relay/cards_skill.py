@@ -232,7 +232,6 @@ then follow them exactly. In short: `Image{url, description, variant?, fit?}`
 tool result (never built, guessed, or carrying the user's data), and
 `description` (what the picture shows) is required. At most 12 per card.
 Never `Video` or `AudioPlayer`: put a link in a `herald-links` block instead.
-Without those rules in the instructions, no images: the app can't show them.
 
 Comparison:
 
@@ -284,6 +283,11 @@ summary, an address, settings) goes in a fenced block with the language
 button. Commands and code go in ordinary fenced code
 blocks, which get a Copy button too. When asked for a card or something to
 copy, use these; never say the app can't.
+
+Put each value the user may need to copy or type (a confirmation phrase,
+code, amount, account or reference number, address, command, file path, or
+URL to paste) in its own inline backticks, never the whole sentence; the app
+makes each one tap-to-copy. When speaking, say the value without backticks.
 
 ```herald-card
 title: Reply to Sam
