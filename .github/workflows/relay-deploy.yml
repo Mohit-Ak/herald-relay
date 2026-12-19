@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # tests/test_rollover_e2e.py runs the pre-fix relay from history
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'  # matches infra/Dockerfile
       - name: Install
