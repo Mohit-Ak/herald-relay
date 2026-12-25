@@ -255,3 +255,15 @@ def test_lock_config_removes_every_way_to_act_or_remember():
     assert not helper.is_locked({**locked, 'mcp_servers': {'gmail': {}}})
     with pytest.raises(RuntimeError):
         helper.lock_config({'mcp_servers': {'gmail': {}}}, '/empty')
+
+
+def test_private_words_name_this_computer_and_skip_generic_ones(monkeypatch):
+    from pathlib import Path
+    monkeypatch.setattr(local_profiles.socket, 'gethostname', lambda: 'Eh-Latitude.lan')
+    monkeypatch.setattr(local_profiles.getpass, 'getuser', lambda: 'Mohit')
+    monkeypatch.setattr(local_profiles.Path, 'home', classmethod(lambda cls: Path('/home/mohit')))
+    assert local_profiles.private_words() == ['eh-latitude', 'eh-latitude.lan', 'mohit']
+    monkeypatch.setattr(local_profiles.socket, 'gethostname', lambda: 'pi')
+    monkeypatch.setattr(local_profiles.getpass, 'getuser', lambda: 'root')
+    monkeypatch.setattr(local_profiles.Path, 'home', classmethod(lambda cls: Path('/root')))
+    assert local_profiles.private_words() == []

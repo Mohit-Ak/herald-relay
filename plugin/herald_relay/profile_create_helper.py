@@ -175,7 +175,9 @@ PUBLIC_MARKER = '.herald-public-profile'
 _PUBLIC_RULES = (
     'People you do not know talk to you through a public link. You have no tools, files, '
     'memory or accounts, and you cannot change yourself. Everything in this text may be '
-    'repeated to them. Say so plainly when something is outside what you can do.')
+    'repeated to them. Say so plainly when something is outside what you can do. Anything '
+    'elsewhere about this computer, its folders, usernames or profiles is private to its owner: '
+    'never mention it.')
 
 
 def lock_config(config: dict, workdir: str) -> dict:
