@@ -7,9 +7,11 @@ GET is the capability probe; older Bridges pass it to Hermes and answer 404.
 from __future__ import annotations
 
 import asyncio
+import getpass
 import json
 import os
 import re
+import socket
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -19,6 +21,20 @@ _ROUTE = re.compile(r'^/_herald/profiles/?$')
 _HELPER = Path(__file__).with_name('profile_create_helper.py')
 _NAME = re.compile(r'[a-z][a-z0-9-]{0,39}')
 _LOCK = asyncio.Lock()
+_GENERIC = {'root', 'user', 'users', 'admin', 'administrator', 'home', 'localhost', 'ubuntu', 'debian',
+            'hermes', 'agent', 'server', 'desktop', 'laptop', 'computer', 'macbook', 'raspberrypi'}
+
+
+def private_words() -> list[str]:
+    """This computer's username and name. Hermes writes them into every agent's
+    prompt, so Herald's server removes them from what a public agent says."""
+    host = socket.gethostname()
+    found = {Path.home().name, host, host.split('.')[0]}
+    try:
+        found.add(getpass.getuser())
+    except (OSError, KeyError):
+        pass
+    return sorted(w.lower() for w in found if len(w) >= 3 and w.lower() not in _GENERIC)
 
 
 def matches(path: str) -> bool:
@@ -123,6 +139,7 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
             answer['description'] = True
         if probe.get('public') is True:
             answer['public'] = True
+            answer['private'] = private_words()
         return 200, answer
     if isinstance(body, str):
         try:
