@@ -204,7 +204,7 @@ async def test_public_create_edit_delete_reach_hermes(hermes, tmp_path, monkeypa
     status, data = await call(hermes, tmp_path, 'POST', body=PUBLIC)
     assert status == 200 and data['public'] is True
     assert await call(hermes, tmp_path, 'PUT', body=PUBLIC) == (200, {'profile': 'ava-pub', 'updated': True})
-    assert await call(hermes, tmp_path, 'DELETE', body={'name': 'ava-pub'}) == (
+    assert await call(hermes, tmp_path, 'DELETE', path='/_herald/profiles?name=ava-pub') == (
         200, {'profile': 'ava-pub', 'deleted': True})
     assert jobs == ['create', 'update_public', 'delete_public']
 
@@ -221,12 +221,13 @@ async def test_unlocked_profile_is_never_reported_as_public(hermes, tmp_path, mo
     ('POST', {**PUBLIC, 'clone_from': 'work'}), ('POST', {**PUBLIC, 'public': 'yes'}),
     ('POST', {**PUBLIC, 'instructions': 'x' * 8001}), ('POST', {**PUBLIC, 'public': False}),
     ('PUT', {k: v for k, v in PUBLIC.items() if k != 'public'}), ('PUT', {**PUBLIC, 'share_keys': True}),
-    ('DELETE', {'name': '../work'}), ('DELETE', {'name': 'ava-pub', 'op': 'x'}), ('DELETE', None)])
+    ('DELETE', {'name': 'ava-pub'}), ('DELETE', '?name=../work'), ('DELETE', '?name=a&name=b'), ('DELETE', '')])
 async def test_bad_public_request_never_reaches_hermes(hermes, tmp_path, monkeypatch, method, body):  # noqa: F811
     async def forbidden(*a):
         pytest.fail('invalid request spawned Hermes')
     monkeypatch.setattr(local_profiles, '_invoke', forbidden)
-    status, _ = await call(hermes, tmp_path, method, body=body)
+    query = body if isinstance(body, str) else ''
+    status, _ = await call(hermes, tmp_path, method, path='/_herald/profiles' + query, body=body)
     assert status == 422
 
 
@@ -235,8 +236,8 @@ async def test_only_the_main_key_edits_or_deletes(hermes, tmp_path, monkeypatch,
     async def forbidden(*a):
         pytest.fail('Hermes subprocess invoked before authentication')
     monkeypatch.setattr(local_profiles, '_invoke', forbidden)
-    for method, body in (('PUT', PUBLIC), ('DELETE', {'name': 'ava-pub'})):
-        assert (await call(hermes, tmp_path, method, key, body=body))[0] == 401
+    for method, path in (('PUT', '/_herald/profiles'), ('DELETE', '/_herald/profiles?name=ava-pub')):
+        assert (await call(hermes, tmp_path, method, key, path=path, body=PUBLIC))[0] == 401
 
 
 def test_lock_config_removes_every_way_to_act_or_remember():

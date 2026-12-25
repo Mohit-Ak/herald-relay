@@ -11,6 +11,7 @@ import json
 import os
 import re
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from .local_screen import _caller_owns, argv_of
 
@@ -128,6 +129,10 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
             body = json.loads(body)
         except ValueError:
             body = None
+    if method == 'DELETE':
+        # In the address: the relay does not carry a DELETE's body.
+        name = parse_qs((path.split('?', 1) + [''])[1]).get('name', [])
+        body = {'name': name[0]} if len(name) == 1 else None
     if method in ('PUT', 'DELETE'):
         return await _change_public(method, body, argv, home)
     if not valid_body(body):
