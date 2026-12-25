@@ -45,7 +45,10 @@ async def _invoke(argv: list[str], home: Path, data: dict) -> dict:
 
 
 _REQUIRED = {'name', 'display_name', 'instructions'}
-_OPTIONAL = {'clone_from', 'share_keys', 'skip_bundled', 'description'}
+_OPTIONAL = {'clone_from', 'share_keys', 'skip_bundled', 'description', 'public'}
+_MAX_INSTRUCTIONS = 600
+# A public agent has no memory, files or skills: this text is all it knows.
+_MAX_PUBLIC_INSTRUCTIONS = 8000
 
 
 def valid_body(body) -> bool:
@@ -56,7 +59,9 @@ def valid_body(body) -> bool:
     if (not isinstance(name, str) or not _NAME.fullmatch(name)
             or not isinstance(display, str) or not 1 <= len(display.strip()) <= 40
             or any(ord(ch) < 32 or ch in '<>' for ch in display)
-            or not isinstance(instructions, str) or len(instructions) > 600):
+            or not isinstance(instructions, str)
+            or len(instructions) > (_MAX_PUBLIC_INSTRUCTIONS if body.get('public') is True
+                                    else _MAX_INSTRUCTIONS)):
         return False
     if 'clone_from' in body:
         source = body['clone_from']
@@ -65,6 +70,9 @@ def valid_body(body) -> bool:
             return False
     if 'skip_bundled' in body and (type(body['skip_bundled']) is not bool
                                    or (body['skip_bundled'] and body.get('clone_from') is not None)):
+        return False
+    if 'public' in body and (type(body['public']) is not bool
+                             or (body['public'] and body.get('clone_from') is not None)):
         return False
     if 'description' in body and not valid_description(body['description']):
         return False
@@ -86,7 +94,7 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
     """
     if not matches(path):
         return 404, {'error': 'not_found'}
-    if method not in ('GET', 'POST'):
+    if method not in ('GET', 'POST', 'PUT', 'DELETE'):
         return 405, {'error': 'method_not_allowed'}
     # An unprefixed, default-only route. The machine-wide create must not be
     # offered to holders of a secondary's key, even on the same physical host.
@@ -112,12 +120,16 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
             answer['skip_bundled'] = True
         if probe.get('description') is True:
             answer['description'] = True
+        if probe.get('public') is True:
+            answer['public'] = True
         return 200, answer
     if isinstance(body, str):
         try:
             body = json.loads(body)
         except ValueError:
             body = None
+    if method in ('PUT', 'DELETE'):
+        return await _change_public(method, body, argv, home)
     if not valid_body(body):
         return 422, {'error': 'invalid_profile', 'message': 'Check the name and instructions.'}
     # Old phones send only the three fields: same fresh profile, keys shared.
@@ -137,4 +149,27 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
         answer['shared_keys'] = result.get('shared_keys', True)
     if 'skip_bundled' in body:
         answer['skipped_bundled'] = result.get('skipped_bundled') is True
+    if body.get('public') is True:
+        if result.get('public') is not True:
+            return 502, {'error': 'create_failed', 'message': 'Could not lock the public agent.'}
+        answer['public'] = True
     return 200, answer
+
+
+async def _change_public(method: str, body, argv: list[str], home: Path) -> tuple[int, dict]:
+    """Edit or delete a public agent. The helper refuses every other profile."""
+    if method == 'PUT':
+        ok = valid_body(body) and body.get('public') is True and set(body) == _REQUIRED | {'public'}
+    else:
+        ok = (isinstance(body, dict) and set(body) == {'name'}
+              and isinstance(body['name'], str) and _NAME.fullmatch(body['name']) is not None)
+    if not ok:
+        return 422, {'error': 'invalid_profile', 'message': 'Check the name and instructions.'}
+    op, done = ('update_public', 'updated') if method == 'PUT' else ('delete_public', 'deleted')
+    async with _LOCK:
+        result = await _invoke(argv, home, {**body, 'op': op})
+    if result.get(done) is not True:
+        status = 404 if result.get('error') == 'invalid_profile' else 502
+        return status, {'error': result.get('error') or 'failed',
+                        'message': result.get('message', 'Try again.')}
+    return 200, {'profile': body['name'], done: True}

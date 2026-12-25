@@ -109,6 +109,7 @@ def probe() -> dict:
     clone = _clone_parts() is not None
     return {'supported': True, 'clone': clone, 'share_keys': True,
             'skip_bundled': can_skip_bundled(), 'description': True,
+            'public': can_skip_bundled(),
             'profiles': profile_names() if clone else []}
 
 
@@ -170,6 +171,137 @@ def seed_model(profile_dir: Path) -> None:
         pass
 
 
+PUBLIC_MARKER = '.herald-public-profile'
+_PUBLIC_RULES = (
+    'People you do not know talk to you through a public link. You have no tools, files, '
+    'memory or accounts, and you cannot change yourself. Everything in this text may be '
+    'repeated to them. Say so plainly when something is outside what you can do.')
+
+
+def lock_config(config: dict, workdir: str) -> dict:
+    """``config`` with every way to act or remember switched off.
+
+    A guest talks to this profile, so the limit is the missing tools, not the
+    wording of a prompt. Measured on Hermes 0.23.4: an explicit empty
+    ``api_server`` list offers the model no tool, MCP servers included. The
+    other settings close what is not a tool: built-in memory in the prompt, the
+    background review that writes memory and skills, plugins, and a project's
+    AGENTS.md picked up from the gateway's working folder.
+    """
+    out = dict(config)
+
+    def section(name: str) -> dict:
+        value = out.get(name)
+        out[name] = dict(value) if isinstance(value, dict) else {}
+        return out[name]
+    toolsets = section('platform_toolsets')
+    for platform in {*toolsets, 'api_server', 'cli', 'cron'}:
+        toolsets[platform] = []
+    section('memory').update(memory_enabled=False, user_profile_enabled=False)
+    auxiliary = section('auxiliary')
+    review = auxiliary.get('background_review')
+    auxiliary['background_review'] = {**(review if isinstance(review, dict) else {}), 'enabled': False}
+    section('plugins')['enabled'] = []
+    section('terminal')['cwd'] = workdir
+    if out.get('mcp_servers'):
+        raise RuntimeError('A public agent cannot have connected tools.')
+    return out
+
+
+def is_locked(config: dict) -> bool:
+    """True when ``config`` still has every restriction ``lock_config`` sets."""
+    def part(name: str) -> dict:
+        value = config.get(name)
+        return value if isinstance(value, dict) else {}
+    review = part('auxiliary').get('background_review')
+    return (part('platform_toolsets').get('api_server') == []
+            and all(v == [] for v in part('platform_toolsets').values())
+            and part('memory').get('memory_enabled') is False
+            and part('memory').get('user_profile_enabled') is False
+            and isinstance(review, dict) and review.get('enabled') is False
+            and part('plugins').get('enabled') == []
+            and not config.get('mcp_servers'))
+
+
+def lock_public(profile_dir: Path) -> None:
+    """Apply ``lock_config`` and read it back. Raises unless it took effect."""
+    from hermes_cli.config import atomic_config_write, read_user_config_raw
+    workdir = profile_dir / 'public-empty'
+    workdir.mkdir(mode=0o700, exist_ok=True)
+    target = profile_dir / 'config.yaml'
+    current = (read_user_config_raw(target) if target.is_file() else {}) or {}
+    atomic_config_write(target, lock_config(current, str(workdir)))
+    if not is_locked(read_user_config_raw(target) or {}):
+        raise RuntimeError('The public agent could not be locked.')
+
+
+def provider_env_names(config: dict) -> set[str]:
+    """The .env names the profile's own model needs, and no others."""
+    model = config.get('model')
+    names = set(re.findall(r'\$\{([A-Za-z_][A-Za-z0-9_]*)', json.dumps(model, default=str)))
+    if isinstance(model, dict):
+        for field in ('key_env', 'api_key_env'):
+            if isinstance(model.get(field), str):
+                names.add(model[field])
+        try:
+            from hermes_cli.auth import PROVIDER_REGISTRY
+            row = PROVIDER_REGISTRY.get(str(model.get('provider') or ''))
+            if row is not None:
+                names.update(row.api_key_env_vars)
+                if getattr(row, 'base_url_env_var', ''):
+                    names.add(row.base_url_env_var)
+        except Exception:  # noqa: BLE001  another Hermes layout: only the names in the config
+            pass
+    return {n for n in names if n.upper() != 'API_SERVER_KEY'}
+
+
+def public_soul(display_name: str, instructions: str) -> str:
+    """SOUL.md for a public agent: its name, the owner's public text, the rules."""
+    text = instructions.replace('<!-- herald:identity:start -->', '').replace(
+        '<!-- herald:identity:end -->', '').strip()
+    return f"# {display_name.strip()}\n\n{text}\n\n{_PUBLIC_RULES}\n"
+
+
+def _public_dir(name: str) -> Path:
+    """The folder of an existing public agent; refuses any other profile."""
+    from hermes_cli.profiles import normalize_profile_name, validate_profile_name
+    name = normalize_profile_name(name)
+    validate_profile_name(name)
+    root = Path(os.environ['HERMES_HOME']).resolve()
+    folder = root / 'profiles' / name
+    marker = folder / PUBLIC_MARKER
+    if (name == 'default' or folder.is_symlink() or not folder.is_dir()
+            or marker.is_symlink() or not marker.is_file()):
+        raise ValueError('That public agent does not exist.')
+    return folder
+
+
+def update_public(data: dict) -> dict:
+    """Replace a public agent's name and text, and lock it again."""
+    folder = _public_dir(data['name'])
+    lock_public(folder)
+    soul = folder / 'SOUL.md'
+    temp = folder / ('.SOUL.herald-' + secrets.token_hex(8))
+    fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as out:
+            out.write(public_soul(data['display_name'], data['instructions']))
+        os.replace(temp, soul)
+    finally:
+        temp.unlink(missing_ok=True)
+    return {'name': folder.name, 'updated': True}
+
+
+def delete_public(data: dict) -> dict:
+    """Delete a public agent this Bridge made. Never any other profile."""
+    folder = _public_dir(data['name'])
+    from hermes_cli.profiles import delete_profile
+    delete_profile(folder.name, yes=True)
+    if folder.exists():
+        raise RuntimeError('The public agent was not removed.')
+    return {'name': folder.name, 'deleted': True}
+
+
 def create(data: dict) -> dict:
     """Create one named profile from a validated request and return its details."""
     if not supported():
@@ -183,7 +315,10 @@ def create(data: dict) -> dict:
     validate_profile_name(name)
     # Hermes' --no-skills: an empty skills/ dir plus the opt-out marker that
     # `hermes update` honours. A copy brings its source's skills instead.
-    skip_bundled = data.get('skip_bundled') is True
+    public = data.get('public') is True
+    if public and data.get('clone_from') is not None:
+        raise ValueError('A public agent cannot be a copy of a private one.')
+    skip_bundled = data.get('skip_bundled') is True or public
     if skip_bundled and data.get('clone_from') is not None:
         raise ValueError('A copied agent keeps the skills of the agent it copies.')
     if skip_bundled and not can_skip_bundled():
@@ -217,7 +352,8 @@ def create(data: dict) -> dict:
     # Hermes' own profile.yaml description: the one line the phone shows
     # under the name. Older phones send none, so the instructions stand in.
     description = ' '.join((data.get('description') or '').split()) or instructions
-    soul_text = f"# {data['display_name'].strip()}\n\n{instructions}\n"
+    soul_text = (public_soul(data['display_name'], instructions) if public
+                 else f"# {data['display_name'].strip()}\n\n{instructions}\n")
     if kind == 'new':
         ProfileCreateRequest, provision_profile = provisioner
         extra = {'no_skills': True} if skip_bundled else {}
@@ -243,6 +379,9 @@ def create(data: dict) -> dict:
         # A model block may carry an inline api_key, so "no shared keys" also
         # means no copied model (Hermes' mirror_credentials=False does the same).
         seed_model(profile_dir)
+    if public:
+        # Before the key exists: nothing can reach the profile until it is locked.
+        lock_public(profile_dir)
     key = secrets.token_hex(32)
     env = profile_dir / '.env'
     # The profile's fresh .env contains only comments. Fail closed rather than
@@ -262,6 +401,12 @@ def create(data: dict) -> dict:
         # that WITHOUT ever publishing its API_SERVER_KEY into the new profile;
         # strip messaging channel tokens too, so the agents cannot collide.
         source_text = source.read_text(encoding='utf-8')
+    if public and source_text is not None:
+        from hermes_cli.config import read_user_config_raw
+        wanted = provider_env_names(read_user_config_raw(profile_dir / 'config.yaml') or {})
+        source_text = '\n'.join(
+            line for line in source_text.splitlines()
+            if (m := _ENV_KEY.match(line)) is not None and m.group(1) in wanted)
     old = env_lines(old, source_text, share_keys)
     temp = profile_dir / ('.env.herald-' + secrets.token_hex(8))
     fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -283,9 +428,11 @@ def create(data: dict) -> dict:
     fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     with os.fdopen(fd, 'w', encoding='utf-8') as out:
         out.write('Created by Herald Bridge\n')
+    if public:
+        (profile_dir / PUBLIC_MARKER).write_text('Locked for a Herald public link\n', encoding='utf-8')
     return {'name': name, 'key': key, 'warnings': warnings,
             'cloned_from': clone_from, 'shared_keys': share_keys,
-            'skipped_bundled': skip_bundled}
+            'skipped_bundled': skip_bundled, 'public': public}
 
 
 def _copy_from(parts: dict, source_dir: Path, profile_dir: Path, display_name: str,
@@ -328,6 +475,10 @@ if __name__ == '__main__':
         data = json.load(sys.stdin)
         if data.get('op') == 'probe':
             print(json.dumps(probe()))
+        elif data.get('op') == 'update_public':
+            print(json.dumps(update_public(data)))
+        elif data.get('op') == 'delete_public':
+            print(json.dumps(delete_public(data)))
         else:
             print(json.dumps(create(data)))
     except (ValueError, FileExistsError, KeyError) as exc:

@@ -187,3 +187,70 @@ def test_skip_bundled_refused_with_copy_or_old_hermes(monkeypatch):
     monkeypatch.setattr(helper, 'can_skip_bundled', lambda: False)
     with pytest.raises(ValueError, match='without bundled skills'):
         helper.create({'name': 'ava', 'display_name': 'Ava', 'instructions': '', 'skip_bundled': True})
+
+
+# ── public agents ────────────────────────────────────────────────────────
+
+PUBLIC = {'name': 'ava-pub', 'display_name': 'Ava', 'instructions': 'x' * 5000, 'public': True}
+
+
+async def test_public_create_edit_delete_reach_hermes(hermes, tmp_path, monkeypatch):  # noqa: F811
+    jobs = []
+
+    async def fake(argv, home, data):
+        jobs.append(data.get('op', 'create'))
+        return {'name': data['name'], 'key': 'd' * 64, 'public': True, 'updated': True, 'deleted': True}
+    monkeypatch.setattr(local_profiles, '_invoke', fake)
+    status, data = await call(hermes, tmp_path, 'POST', body=PUBLIC)
+    assert status == 200 and data['public'] is True
+    assert await call(hermes, tmp_path, 'PUT', body=PUBLIC) == (200, {'profile': 'ava-pub', 'updated': True})
+    assert await call(hermes, tmp_path, 'DELETE', body={'name': 'ava-pub'}) == (
+        200, {'profile': 'ava-pub', 'deleted': True})
+    assert jobs == ['create', 'update_public', 'delete_public']
+
+
+async def test_unlocked_profile_is_never_reported_as_public(hermes, tmp_path, monkeypatch):  # noqa: F811
+    async def older(argv, home, data):
+        return {'name': data['name'], 'key': 'd' * 64}
+    monkeypatch.setattr(local_profiles, '_invoke', older)
+    status, data = await call(hermes, tmp_path, 'POST', body=PUBLIC)
+    assert status == 502 and 'key' not in data
+
+
+@pytest.mark.parametrize('method,body', [
+    ('POST', {**PUBLIC, 'clone_from': 'work'}), ('POST', {**PUBLIC, 'public': 'yes'}),
+    ('POST', {**PUBLIC, 'instructions': 'x' * 8001}), ('POST', {**PUBLIC, 'public': False}),
+    ('PUT', {k: v for k, v in PUBLIC.items() if k != 'public'}), ('PUT', {**PUBLIC, 'share_keys': True}),
+    ('DELETE', {'name': '../work'}), ('DELETE', {'name': 'ava-pub', 'op': 'x'}), ('DELETE', None)])
+async def test_bad_public_request_never_reaches_hermes(hermes, tmp_path, monkeypatch, method, body):  # noqa: F811
+    async def forbidden(*a):
+        pytest.fail('invalid request spawned Hermes')
+    monkeypatch.setattr(local_profiles, '_invoke', forbidden)
+    status, _ = await call(hermes, tmp_path, method, body=body)
+    assert status == 422
+
+
+@pytest.mark.parametrize('key', [None, 'work-key', 'wrong'])
+async def test_only_the_main_key_edits_or_deletes(hermes, tmp_path, monkeypatch, key):  # noqa: F811
+    async def forbidden(*a):
+        pytest.fail('Hermes subprocess invoked before authentication')
+    monkeypatch.setattr(local_profiles, '_invoke', forbidden)
+    for method, body in (('PUT', PUBLIC), ('DELETE', {'name': 'ava-pub'})):
+        assert (await call(hermes, tmp_path, method, key, body=body))[0] == 401
+
+
+def test_lock_config_removes_every_way_to_act_or_remember():
+    from herald_relay import profile_create_helper as helper
+    before = {'model': {'default': 'm'}, 'platform_toolsets': {'telegram': ['terminal']},
+              'plugins': {'enabled': ['a'], 'x': 1}, 'auxiliary': {'vision': {'a': 1}}}
+    locked = helper.lock_config(before, '/empty')
+    assert helper.is_locked(locked) and not helper.is_locked(before)
+    assert locked['model'] == {'default': 'm'} and locked['auxiliary']['vision'] == {'a': 1}
+    assert all(v == [] for v in locked['platform_toolsets'].values())
+    for section, key, value in (('platform_toolsets', 'api_server', ['web']),
+                                ('platform_toolsets', 'telegram', ['web']),
+                                ('memory', 'memory_enabled', True), ('plugins', 'enabled', ['a'])):
+        assert not helper.is_locked({**locked, section: {**locked[section], key: value}})
+    assert not helper.is_locked({**locked, 'mcp_servers': {'gmail': {}}})
+    with pytest.raises(RuntimeError):
+        helper.lock_config({'mcp_servers': {'gmail': {}}}, '/empty')
