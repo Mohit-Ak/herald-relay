@@ -34,7 +34,7 @@ def private_words() -> list[str]:
         found.add(getpass.getuser())
     except (OSError, KeyError):
         pass
-    return sorted(w.lower() for w in found if len(w) >= 3 and w.lower() not in _GENERIC)
+    return sorted({w.lower() for w in found if len(w) >= 3} - _GENERIC)
 
 
 def matches(path: str) -> bool:
