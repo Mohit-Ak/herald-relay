@@ -36,7 +36,7 @@ from urllib.parse import quote
 # 2026-12-10: latest stable release lines are 1.0, 0.23 and 0.22. Refresh
 # this with the checked-in compatibility run before each Bridge release.
 MIN_HERMES = (0, 22, 0)
-TESTED_HERMES = (1, 0)
+TESTED_HERMES = (1, 1)
 POLICY_FALLBACK = {"latest_stable": "1.0.0", "minimum_supported": "0.22.0",
                    "bootstrap_enabled": False}
 

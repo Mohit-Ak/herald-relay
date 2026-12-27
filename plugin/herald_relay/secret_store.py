@@ -24,12 +24,42 @@ def _id_type(identifier: str) -> str:
     return "phone" if identifier.lstrip("+").isdigit() else "username"
 
 
+def _save_env(job: dict) -> dict:
+    """Save one API key with Hermes' own .env writer, then read it back."""
+    name, value = str(job.get("name") or ""), str(job.get("value") or "").strip()
+    file = str(job.get("file") or "")
+    job.clear()
+    if not value or any(c.isspace() or not c.isprintable() for c in value):
+        return {"error": "not_a_key"}
+    from pathlib import Path
+
+    from agent.secret_scope import load_env_file  # Hermes
+    from hermes_cli import config  # Hermes
+    path = Path(file) if file else None
+    if path is None:
+        config.save_env_value_secure(name, value)
+    else:
+        new = not path.exists()
+        config.save_env_value(name, value, env_path=path)
+        if new:
+            path.chmod(0o600)
+    ok = load_env_file(path or config.get_env_path()).get(name) == value
+    return {"saved": True, "name": name} if ok else {"error": "not_saved"}
+
+
 def main() -> int:
     """Read one JSON job from stdin; add or remove one login; print one JSON line without the secret."""
     try:
         job = json.loads(sys.stdin.read() or "{}")
     except ValueError:
         job = {}
+    if job.get("op") == "env":
+        try:
+            out = _save_env(job)
+        except Exception as exc:  # noqa: BLE001 - the message could carry the key
+            out = {"error": "not_saved", "type": type(exc).__name__}
+        print(json.dumps(out))
+        return 0 if out.get("saved") else 1
     try:
         from agent.vault_store import get_vault_store  # Hermes
     except Exception:  # noqa: BLE001
