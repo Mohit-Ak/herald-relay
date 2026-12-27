@@ -21,7 +21,7 @@ dependencies = [
     "cryptography>=51.0.1",
     # onboard.py: `herald-tunnel setup` ends with the pairing QR code in the
     # terminal. Pure Python (no Pillow); without it setup prints the link only.
-    "qrcode>=7.4",
+    "qrcode>=8.3.1",
 ]
 
 [project.optional-dependencies]
