@@ -97,12 +97,12 @@ After they hand it back, look at the screen again before carrying on.
 
 PASSWORDS_SKILL = """---
 name: herald-passwords
-description: Sign in to websites with the user's saved Chrome passwords (vault), ask the user for a missing password in the Herald app, and import their Chrome password export into the vault.
+description: Sign in to websites with the user's saved Chrome passwords (vault), ask the user for a missing password or an API key in the Herald app, and import their Chrome password export into the vault.
 version: 1.2.0
 author: Herald
 metadata:
   hermes:
-    tags: [Herald, passwords, Chrome, vault, login, sign in, credentials, import]
+    tags: [Herald, passwords, Chrome, vault, login, sign in, credentials, API key, token, import]
 ---
 
 # Herald: saved passwords
@@ -141,6 +141,22 @@ on that exact site.
   sign in on the screen themselves).
 * One-time codes from a text or email: not through this yet; ask them to
   sign in on the screen (herald-screen).
+
+## An API key or token (Herald app)
+
+When you need an API key, token or other secret setting, ask for it the same
+way. Never ask for it in chat, and don't open a window for them to type it in:
+
+```
+{{herald_tunnel}} secret request --kind api_key --name "OPENAI_API_KEY" --label "OpenAI" --home "{{hermes_home}}"
+```
+
+`--name` is the exact setting the key belongs in; `--label` is the service.
+It is saved in your own settings. For a project's key, add
+`--file "/full/path/to/project/.env"`. Use a terminal timeout of at least 590
+seconds. The command prints the name it was saved under, never the key: use it
+by that name and never print or read the value. `declined`: don't ask again
+this turn. Any other error: follow its `next` field.
 
 ## They use 1Password or Bitwarden
 

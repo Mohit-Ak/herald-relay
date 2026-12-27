@@ -50,8 +50,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 VERSION = 1
-KINDS = ("password", "code")
-TTL_S = {"password": 300, "code": 600}   # password: under a terminal tool's 600 s cap
+KINDS = ("password", "code", "api_key")
+TTL_S = {"password": 300, "code": 600, "api_key": 540}   # password: under a terminal tool's 600 s cap
 SEEN_TIMEOUT_S = 120            # the app must pick a request up this soon, or the agent falls back
 MAX_CT_B64 = 4096
 MAX_FIELD = 200
@@ -61,6 +61,9 @@ _ID = re.compile(r"^[a-f0-9]{32}$")
 _ROUTE = re.compile(
     r"^(?:/p/(?P<profile>[A-Za-z0-9][A-Za-z0-9_.-]{0,63}))?/_herald/secure-entry"
     r"(?:/(?P<rid>[a-f0-9]{32}))?/?$")
+_KEY_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,55}(?:KEY|TOKEN|SECRET|PASSWORD|_PAT|_DSN)$")
+# Settings that decide who may reach or control this agent are never asked for.
+_KEY_RESERVED = re.compile(r"^(?:API_SERVER|HERALD|HERMES|GATEWAY)_")
 _ORIGIN = re.compile(r"^https?://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?$")
 
 
@@ -93,6 +96,33 @@ def normalize_origin(url: str) -> str:
     if not _ORIGIN.match(origin):
         raise ValueError("origin must be an http(s) site")
     return origin
+
+
+def key_name(name: str) -> str:
+    """The setting an API key is saved as (OPENAI_API_KEY); ValueError for any other setting."""
+    name = (name or "").strip()
+    if not _KEY_NAME.match(name) or _KEY_RESERVED.match(name):
+        raise ValueError("name must be a key setting such as OPENAI_API_KEY")
+    return name
+
+
+def key_file(path: str) -> str:
+    """"" for the agent's own settings, else file:///... for a project's .env file.
+    ValueError for anything that is not a .env file in this user's home."""
+    if not (path or "").strip():
+        return ""
+    p = Path(path.strip()).expanduser()
+    if not p.is_absolute():
+        raise ValueError("file must be a full path")
+    p, user = p.resolve(), Path.home().resolve()
+    named = p.name == ".env" or p.name.startswith(".env.") or p.name.endswith(".env")
+    if not named or not p.is_relative_to(user) or not p.parent.is_dir() or p.is_dir():
+        raise ValueError("file must be a .env file in an existing folder in the home directory")
+    if ".hermes" in p.relative_to(user).parts:
+        raise ValueError("leave --file out to save a key for the agent itself")
+    if len(str(p)) > MAX_FIELD or not str(p).isprintable():
+        raise ValueError("file path is too long")
+    return f"file://{p}"
 
 
 def transcript(req: dict) -> bytes:
@@ -179,9 +209,15 @@ def create_request(home: Path, kind: str, origin: str, username: str = "", label
     only ever in the caller's memory."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
-    origin = normalize_origin(origin)
-    username = (username or "").strip()[:MAX_FIELD]
-    label = (label or "").strip()[:60] or origin.split("://", 1)[1]
+    if kind == "api_key":
+        # Same signed fields as a login: username = the setting's name, origin =
+        # where it is saved ("" = this agent's own settings, or file:///...).
+        username, origin = key_name(username), key_file(origin)
+        label = (label or "").strip()[:60] or username
+    else:
+        origin = normalize_origin(origin)
+        username = (username or "").strip()[:MAX_FIELD]
+        label = (label or "").strip()[:60] or origin.split("://", 1)[1]
     now = int(now if now is not None else time.time())
     sk = X25519PrivateKey.generate()
     req = {"v": VERSION, "id": secrets.token_hex(16), "kind": kind, "origin": origin,
