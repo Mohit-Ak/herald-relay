@@ -155,7 +155,9 @@ way. Never ask for it in chat, and don't open a window for them to type it in:
 It is saved in your own settings. For a project's key, add
 `--file "/full/path/to/project/.env"`. Use a terminal timeout of at least 590
 seconds. The command prints the name it was saved under, never the key: use it
-by that name and never print or read the value. `declined`: don't ask again
+by that name and never print or read the value. It works at once, without a
+restart. Hermes keeps AI provider keys (OPENAI_API_KEY and the like) for itself,
+so your own commands see those as empty: that is normal. `declined`: don't ask again
 this turn. Any other error: follow its `next` field.
 
 ## They use 1Password or Bitwarden
