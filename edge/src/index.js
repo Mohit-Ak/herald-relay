@@ -94,6 +94,8 @@ export default {
       const token = decodeURIComponent(parts[1]);
       if (!plausibleToken(token)) return json({ error: "device_offline" }, 503);
       const rest = url.pathname.split("/").slice(3).join("/");
+      if (/^(?:p\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/)?_herald\/secure-entry\/gemini(?:\/[a-f0-9]{32})?\/?$/.test(rest) &&
+          env.HERALD_ENABLE_GEMINI_KEY !== "1") return json({ error: "not_found" }, 404);
       const stub = env.DEVICE.getByName(await deviceKey(token));
       const inner = new URL(`https://do/relay/${rest}`);
       inner.search = url.search;

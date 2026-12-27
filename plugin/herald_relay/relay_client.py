@@ -29,7 +29,7 @@ from .event_classifier import (
     EventClassifier, DONE, QUESTION, MILESTONE, IGNORE,
 )
 from .push_triggers import PushTriggerPolicy
-from . import secure_entry
+from . import phone_tools, private_push, secure_entry
 
 logger = logging.getLogger(__name__)
 
@@ -373,9 +373,14 @@ class HeraldRelayClient:
         from herald_relay import (  # noqa: PLC0415
             agent_info, local_agent_settings, local_ai, local_bridge, local_context, local_files, local_inbox,
             local_job_runs, local_memory, local_model_default, local_move, local_passwords, local_profiles,
-            local_screen, local_session_branch, local_session_notes, local_setup, tunnel_cli,
+            local_memory_import, local_screen, local_session_branch, local_session_notes, local_setup, tunnel_cli,
         )
         try:
+            if local_memory_import.matches(path):
+                return await local_memory_import.handle(
+                    method, path, headers or {}, body, hermes_url=self.local_hermes_url,
+                    hermes_home=tunnel_cli.HERMES_HOME, hermes_python=tunnel_cli._hermes_command(),
+                    relay_url=self.relay_url)
             if local_ai.matches(path):
                 return await local_ai.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,
@@ -439,10 +444,18 @@ class HeraldRelayClient:
                 return await agent_info.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,
                     hermes_home=tunnel_cli.HERMES_HOME, hermes_python=tunnel_cli._hermes_command())
+            if phone_tools.matches(path):
+                return await phone_tools.handle(
+                    method, path, headers or {}, body, hermes_url=self.local_hermes_url,
+                    hermes_home=tunnel_cli.HERMES_HOME, command=tunnel_cli._self_exec())
+            if private_push.matches(path):
+                return await private_push.handle(
+                    method, path, headers or {}, body, hermes_url=self.local_hermes_url,
+                    hermes_home=tunnel_cli.HERMES_HOME)
             if secure_entry.matches(path):
                 return await secure_entry.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,
-                    hermes_home=tunnel_cli.HERMES_HOME)
+                    hermes_home=tunnel_cli.HERMES_HOME, hermes_python=tunnel_cli._hermes_command())
             if local_passwords.matches(path):
                 return await local_passwords.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,

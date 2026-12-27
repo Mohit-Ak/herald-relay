@@ -138,3 +138,11 @@ def test_helper_keeps_the_installed_bare_custom_endpoint(hermes_runtime, monkeyp
     result = model_default_helper.run({"action": "set", "model": "m2", "provider": "custom"})
     assert result == {"can_set_default": True, "model": "m2", "provider": "custom"}
     assert recorded == [("custom", "m2")]
+
+
+def test_the_claude_plans_long_context_names_are_valid():
+    """A cloud agent on a Claude plan lists `claude-opus-5-6[1m]`; refusing it
+    left no way to make a new Claude model the default."""
+    assert door._valid_id("claude-opus-5-6[1m]")
+    for bad in ("a[1m]b", "a[", "a[1m][1m]", "a[$(x)]", "[1m]"):
+        assert not door._valid_id(bad)

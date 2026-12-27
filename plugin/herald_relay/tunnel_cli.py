@@ -445,8 +445,40 @@ def cmd_pair(args: argparse.Namespace) -> int:
     if not key or not token:
         print("This computer is not set up yet. Run: herald-tunnel setup", file=sys.stderr)
         return 1
-    _show_pairing((cfg.get("relay_url") or DEFAULT_RELAY).rstrip("/"), token, key,
-                  qr=not args.no_qr)
+    relay = (cfg.get("relay_url") or DEFAULT_RELAY).rstrip("/")
+    if getattr(args, "private_push", None):
+        if not sys.stdout.isatty() or args.no_qr or not relay.startswith("https://"):
+            print("Private push pairing requires a private interactive terminal, QR, and HTTPS relay.",
+                  file=sys.stderr)
+            return 2
+        from . import onboard, private_push  # noqa: PLC0415
+        try:
+            secret = private_push.rotate(HERMES_HOME, args.private_push)
+        except (ValueError, OSError):
+            print("Could not rotate the private push key for that phone label.", file=sys.stderr)
+            return 2
+        link = onboard.pairing_link(relay, token, key, host=os.uname().nodename.split(".")[0])
+        # Use an unregistered scheme: only Herald's camera intake accepts it,
+        # so an OS camera cannot forward the preview key through app links.
+        private_link = link.replace("herald://", "herald-private://", 1) + "&pp=" + secret
+        art = onboard.render_qr(private_link)
+        if not art:
+            print("QR rendering is unavailable.", file=sys.stderr)
+            return 2
+        _say("Scan this on your own phone with Herald. Do not save or share the QR.")
+        _say(art)
+        return 0
+    _show_pairing(relay, token, key, qr=not args.no_qr)
+    return 0
+
+
+def cmd_forget_private_push(args: argparse.Namespace) -> int:
+    from . import private_push  # noqa: PLC0415
+    try:
+        private_push.forget(HERMES_HOME, args.phone)
+    except (ValueError, OSError):
+        print("Could not remove the private push key for that phone label.", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -631,7 +663,7 @@ def cmd_selfcheck(args: argparse.Namespace) -> int:
     from . import bridge_update  # noqa: PLC0415
     for mod in ("relay_client", "edge_tunnel", "local_screen", "local_passwords",
                 "local_bridge", "local_job_runs", "agent_info", "local_skills", "bridge_update", "plugin",
-                "migrate", "hermes_update", "secure_entry", "secure_entry_cli",
+                "migrate", "hermes_update", "secure_entry", "secure_entry_cli", "phone_tools",
                 "local_model_default", "model_default_helper", "onboard", "local_setup"):
         importlib.import_module(f"herald_relay.{mod}")
     import cryptography.hazmat.primitives.asymmetric.ed25519  # noqa: F401,PLC0415
@@ -947,7 +979,12 @@ def main() -> int:
 
     p_pair = sub.add_parser("pair", help="show the pairing QR code and link again")
     p_pair.add_argument("--no-qr", action="store_true", help="print the link without the QR code")
+    p_pair.add_argument("--private-push", metavar="PHONE", help="rotate a per-phone preview key and show a local QR")
     p_pair.set_defaults(func=cmd_pair)
+
+    p_forget = sub.add_parser("forget-private-push", help="revoke a phone's private notification key")
+    p_forget.add_argument("phone")
+    p_forget.set_defaults(func=cmd_forget_private_push)
 
     p_doc = sub.add_parser("doctor", help="what works, what is missing, and the next step")
     p_doc.add_argument("--json", action="store_true", help="one machine-readable line")
@@ -982,6 +1019,8 @@ def main() -> int:
 
     from .secure_entry_cli import add_parser as _secret_parser  # noqa: PLC0415
     _secret_parser(sub)
+    from .phone_tools import add_parser as _phone_parser  # noqa: PLC0415
+    _phone_parser(sub, HERMES_HOME)
 
     args = parser.parse_args()
     return args.func(args)

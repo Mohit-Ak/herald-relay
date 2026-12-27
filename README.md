@@ -111,6 +111,8 @@ Set these in the environment or in `backend/.env` (see [backend/.env.example](ba
 | `GCP_PROJECT_ID` | Firestore project when the in-memory store is off. Uses Application Default Credentials |
 | `FCM_PROJECT_ID` | Firebase project for push. Unset: pushes are logged, not sent |
 | `HERALD_RELAY_URL` | Public URL of this relay. Unset: taken from the request |
+| `HERALD_ENABLE_GEMINI_KEY` | `1` enables Gemini API key setup through Connect your AI. Default off; configure both Python and Edge relays if used. |
+| `HERALD_ENABLE_GOOGLE_AI_PLAN` | Reserved, default off. No plan OAuth flow is wired; do not enable without Google's approval for Herald. |
 | `HERALD_REQUIRE_AGENT_KEY` | `0` lets proxied requests through without an agent key. Default: required |
 | `HERALD_RELAY_OPS_TOKEN` | Turns on the operator routes under `/relay/plugin/`. Unset: they answer 404 |
 | `HERALD_PLUGIN_MANIFEST` | Path of the signed release manifest. Default `backend/release/plugin-manifest.json` |
@@ -118,6 +120,12 @@ Set these in the environment or in `backend/.env` (see [backend/.env.example](ba
 | `HERALD_EDGE_URL`, `HERALD_EDGE_SERVICE_KEY` | Use the edge relay for machines with no tunnel here |
 | `HERALD_TUNNEL_MAX_STREAM_S` | Recycle a tunnel stream after this many seconds. Default 300 |
 | `ENCRYPTION_KEY` | Fernet key for the API keys that the billing routes store |
+
+### Google AI for agents
+
+The existing Connect your AI screen offers a Gemini Developer API key only when the relay allows the feature and the machine supports it. The key travels over the existing secure-entry protocol, never as a plaintext request to either server. This uses Bridge identity pinning (trust on first use), not a new key exchange. The machine checks the key directly with Google and makes a small generation request per supported model, which counts toward Google usage. It stores the key with Hermes, and uses the official Google plugin via Hermes' curated installer when the provider is not already installed. For cloud, the VM is the credential endpoint; the Herald API and relay have no key field. Cloud and local agents need a Bridge build containing this route. Do not use a Vertex Express-specific key with this Developer API route.
+
+Google's [AI Ultra pilot terms](https://aistudio.google.com/docs/google-ai-plan-in-other-apps) list Nous Research's Hermes Agent, not Herald, and restrict use to listed apps. The [official plugin](https://github.com/NousResearch/hermes-official-plugins/tree/main/google) documents that its OAuth client ID is not for forks or redistributions. Herald must obtain its own approval and client registration via [Google's interest form](https://aistudio.google.com/docs/google-ai-ultra-coding-app-interest); installing the official plugin to use an API key does not enable a Herald plan sign-in. [Current Google model IDs](https://ai.google.dev/gemini-api/docs/models) are maintained by Google.
 
 ## Supported Hermes versions
 
