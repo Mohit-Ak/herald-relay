@@ -515,7 +515,7 @@ wheels = [
 
 [[package]]
 name = "hermes-herald"
-version = "0.9.17"
+version = "0.9.18"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

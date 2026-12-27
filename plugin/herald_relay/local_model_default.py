@@ -13,7 +13,8 @@ from pathlib import Path
 from herald_relay import local_screen
 
 _ROUTE = re.compile(r"^(?:/p/(?P<profile>[A-Za-z0-9][A-Za-z0-9_.-]{0,63}))?/_herald/model-default/?$")
-_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,255}")
+# "[1m]": how the Claude plan names a model with its long context window.
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,255}(?:\[[A-Za-z0-9]{1,8}\])?")
 _HELPER = Path(__file__).with_name("model_default_helper.py")
 _WRITE_LOCK = asyncio.Lock()
 
