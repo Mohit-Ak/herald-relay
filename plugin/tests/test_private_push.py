@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import hashlib
 import hmac
@@ -11,6 +12,24 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from herald_relay import is_local_door, local_screen, private_push, secure_entry, tunnel_cli
 from herald_relay.relay_client import HeraldRelayClient
+
+
+def test_private_pair_command_emits_only_camera_qr(tmp_path, monkeypatch, capsys):
+    from herald_relay import onboard
+
+    urls = []
+    monkeypatch.setattr(tunnel_cli, "HERMES_HOME", tmp_path)
+    monkeypatch.setattr(tunnel_cli, "_api_key", lambda: "test-placeholder")
+    monkeypatch.setattr(tunnel_cli, "_read_yaml_config", lambda: {
+        "relay_url": "https://relay.example", "device_token": "device123"})
+    monkeypatch.setattr(tunnel_cli.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(onboard, "render_qr", lambda url: urls.append(url) or "fixture QR")
+    assert tunnel_cli.cmd_pair(argparse.Namespace(private_push="phone", no_qr=False)) == 0
+    assert len(urls) == 1 and urls[0].startswith("herald-private://connect?")
+    secret = urls[0].split("&pp=", 1)[1]
+    assert len(secure_entry.b64d(secret)) == 32
+    stdout = capsys.readouterr().out
+    assert "fixture QR" in stdout and secret not in stdout and "test-placeholder" not in stdout
 
 
 def test_rotation_and_phone_isolation(tmp_path):

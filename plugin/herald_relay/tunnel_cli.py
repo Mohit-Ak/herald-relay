@@ -458,7 +458,10 @@ def cmd_pair(args: argparse.Namespace) -> int:
             print("Could not rotate the private push key for that phone label.", file=sys.stderr)
             return 2
         link = onboard.pairing_link(relay, token, key, host=os.uname().nodename.split(".")[0])
-        art = onboard.render_qr(link + "&pp=" + secret)
+        # Use an unregistered scheme: only Herald's camera intake accepts it,
+        # so an OS camera cannot forward the preview key through app links.
+        private_link = link.replace("herald://", "herald-private://", 1) + "&pp=" + secret
+        art = onboard.render_qr(private_link)
         if not art:
             print("QR rendering is unavailable.", file=sys.stderr)
             return 2
