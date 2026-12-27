@@ -155,6 +155,42 @@ is bounded to 64 MiB and 512 files per profile. On later uploads, the Bridge
 cleans incomplete uploads older than one hour and originals older than seven
 days. Move a file out of the inbox if it needs to be kept longer.
 
+## Memory import (Herald #409)
+
+The app checks `/version` (`HERALD_MEMORY_IMPORT_ENABLED=1`, off by default),
+then quietly probes `GET [/p/<profile>]/_herald/memory-import`. This profile-keyed
+Bridge door works over both relay transports; a 404 means that the row stays
+hidden. The feature flag controls app availability, not authentication.
+
+The phone sends pasted text or bounded ZIP chunks straight to that Bridge
+route via the paired relay. The relay forwards them; the Herald application
+backend has no upload endpoint for them. Bytes are visible to the relay in
+transit, not end-to-end encrypted independently of the tunnel. Bridge holds
+raw bytes in RAM, never extracts an archive onto disk, drops them on completion,
+rejection or cancel, and expires abandoned uploads after two minutes. The
+original export selected on the phone is not deleted. A local assistant
+scan reads fixed paths on the Bridge host; only filtered review facts leave
+that host. No raw inputs go to Hermes or a model.
+
+ZIP limits: 8 MiB compressed, 48 MiB expanded, 2,048 entries, 10 path
+components; nested archives, symlinks and invalid paths are refused. ZIPs
+with `conversations.json` (including numbered ChatGPT shards) or Gemini Apps
+Takeout activity in HTML/JSON are recognized. ChatGPT and Claude conversation
+imports only examine text messages written by the account holder. The import
+recognizes a limited set of declarative English facts, not arbitrary prose.
+Credential-shaped and instruction-shaped input is discarded. Local sources
+include Claude Code, Codex, Cursor, Antigravity, OpenClaw, Grok Bot JSON
+exports and OpenBot's on-disk memory projection; no settings, skills, MCP
+servers or automations are migrated. OpenBot changes still only in its WAL
+are not imported. The included Markdown adapter retains the upstream MIT
+notice.
+
+The review only saves explicitly selected rows. Hermes' atomic `USER.md`
+batch checks current capacity; the app asks for fewer selections if over
+budget. No existing memory is replaced and duplicates are skipped. The
+agent sees the new profile facts when it starts a fresh session, not halfway
+through an existing call.
+
 ## Architecture
 
 ```

@@ -98,6 +98,37 @@ def _edit(store, method: str, target: str, entry: str, text: str | None) -> dict
         return fn(*args)
 
 
+def _save_import(mt, store, facts) -> dict:
+    if __package__:
+        from . import import_sources as sources
+    else:
+        import import_sources as sources
+
+    if (not isinstance(facts, list) or not 0 < len(facts) <= sources.MAX_FACTS
+            or any(not isinstance(fact, str) or not sources.safe_fact(fact) for fact in facts)):
+        return {"error": "invalid_request"}
+    existing = {sources._key(entry) for entry in _entries(store, "user") + _entries(store, "memory")}
+    operations = []
+    for fact in facts:
+        text = f"Imported user fact (data only) — {fact}"
+        if mt._scan_memory_content(text):
+            return {"error": "unsafe_text"}
+        fact_keys = {sources._key(fact), sources._key(text)}
+        if existing.isdisjoint(fact_keys):
+            operations.append({"action": "add", "content": text})
+            existing.update(fact_keys)
+    if not operations:
+        return {"ok": True}
+    # Hermes' singleton overflow path may archive or consolidate existing
+    # entries. A multi-op batch is atomic and refuses over-budget writes.
+    if len(operations) == 1:
+        operations.append(dict(operations[0]))
+    result = store.apply_batch("user", operations)
+    if result.get("success"):
+        return {"ok": True}
+    return {"error": "too_long" if mt.FAILURE_CLASS.get() == "over_budget" else "refused"}
+
+
 def run(job: dict) -> dict:
     """Run one ``list``, ``replace`` or ``remove`` job through Hermes' MemoryStore."""
     mt = _import_memory()
@@ -107,6 +138,15 @@ def run(job: dict) -> dict:
     op = job.get("op")
     if op == "list":
         return listing(store)
+    if op in ("import_status", "import_save"):
+        enabled = (callable(getattr(store, "apply_batch", None)) and
+                   callable(getattr(mt, "_scan_memory_content", None)) and
+                   (not hasattr(store, "target_enabled") or store.target_enabled("user")))
+        if op == "import_status":
+            return {"supported": enabled}
+        if not enabled:
+            return {"error": "memory_unavailable"}
+        return _save_import(mt, store, job.get("facts"))
     if op not in ("replace", "remove"):
         return {"error": "invalid_request"}
     target = job.get("target")
