@@ -8,7 +8,7 @@ relay via three HTTP/SSE endpoints:
   GET  /tunnel/events   — long-lived SSE stream; Herald Cloud pushes A2A tasks
   POST /tunnel/update   — classified event updates back to Cloud
 
-Reconnect: exponential back-off (1→2→4→8→30s, max 5 consecutive failures).
+Reconnect: jittered exponential backoff, capped at 30 s.
 Hermes event forwarding: each SSE event from the local Hermes run is classified
 via EventClassifier and POSTed to /tunnel/update.
 """
@@ -29,6 +29,7 @@ from .event_classifier import (
     EventClassifier, DONE, QUESTION, MILESTONE, IGNORE,
 )
 from .push_triggers import PushTriggerPolicy
+from .reconnect import STABLE_OPEN_S, retry_delay, wait_to_retry
 from . import phone_tools, private_push, secure_entry
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,8 @@ class HeraldRelayClient:
         self.hermes_key = hermes_key
 
         self._running = False
+        self._stopped = asyncio.Event()
+        self._sse_stable = False
         self._agent_card: dict = {}
         self._hermes_session_id: Optional[str] = None
         # Decides which mid-run events are worth SPEAKING while the app is
@@ -179,42 +182,36 @@ class HeraldRelayClient:
     async def run_forever(self) -> None:
         """Main loop: connect to SSE tunnel, handle tasks, reconnect on drop."""
         self._running = True
-        backoff = 1.0
-        max_backoff = 30.0
+        self._stopped.clear()
         failures = 0
-
-        while self._running:
-            try:
-                await self._connect_and_stream()
-                backoff = 1.0  # reset on clean exit
-                failures = 0
-            except StreamStranded as exc:
-                # Not a failure: the relay rolled over. Reconnect immediately.
-                logger.info("Relay rolled over (%s) — reconnecting tunnel now", exc)
-                backoff = 1.0
-                failures = 0
-            except asyncio.CancelledError:
-                logger.info("HeraldRelayClient: cancelled")
-                break
-            except Exception as exc:  # noqa: BLE001
+        try:
+            while self._running:
+                self._sse_stable = False
+                reason = "stream closed"
+                try:
+                    await self._connect_and_stream()
+                except StreamStranded as exc:
+                    reason = f"relay rolled over ({exc})"
+                except Exception as exc:  # noqa: BLE001
+                    reason = str(exc)
                 if not self._running:
                     break
+                if self._sse_stable:
+                    failures = 0
+                delay = retry_delay(failures, first=1.0, cap=30.0)
                 failures += 1
                 logger.warning(
-                    "Relay tunnel disconnected (attempt %d): %s. Reconnecting in %.0fs…",
-                    failures,
-                    exc,
-                    backoff,
+                    "Relay tunnel disconnected (attempt %d): %s. Reconnecting in %.2fs…",
+                    failures, reason, delay,
                 )
-                if failures >= 5:
-                    logger.error("5 consecutive relay failures — backing off to 30s")
-                    backoff = max_backoff
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, max_backoff)
+                await wait_to_retry(self._stopped, delay)
+        except asyncio.CancelledError:
+            logger.info("HeraldRelayClient: cancelled")
 
     async def stop(self) -> None:
         """Stop reconnecting, cancel runs in flight and close the HTTP client."""
         self._running = False
+        self._stopped.set()
         # Cancel any in-flight run tasks
         for task in self._run_tasks.values():
             task.cancel()
@@ -721,6 +718,16 @@ class HeraldRelayClient:
         }
         params = {"device_token": self.device_token}
 
+        first_event_at: float | None = None
+
+        def note_activity() -> None:
+            nonlocal first_event_at
+            now = time.monotonic()
+            if first_event_at is None:
+                first_event_at = now
+            elif now - first_event_at >= STABLE_OPEN_S:
+                self._sse_stable = True
+
         async with client.stream("GET", url, headers=headers, params=params) as resp:
             if resp.status_code != 200:
                 text = await resp.aread()
@@ -734,7 +741,8 @@ class HeraldRelayClient:
                 if not line:
                     continue
                 if line.startswith(": "):
-                    # heartbeat comment
+                    # Old relays may send only heartbeats, without hello.
+                    note_activity()
                     continue
                 m = _SSE_DATA_RE.match(line)
                 if m:
@@ -746,6 +754,8 @@ class HeraldRelayClient:
                     except json.JSONDecodeError:
                         logger.debug("Non-JSON SSE data: %r", raw[:100])
                         continue
+                    if isinstance(payload, dict):
+                        note_activity()
                     if isinstance(payload, dict) and payload.get("type") == "hello":
                         self._stream_instance = payload.get("instance") or None
                         logger.info(

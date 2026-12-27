@@ -45,6 +45,11 @@ updates turned off, or a tunnel for a non-default `HERMES_HOME`.
 The plugin dials OUT from your machine to Herald Cloud. No port forwarding needed.  
 Hermes works normally; Herald notifies you on mobile when it needs you or finishes a task.
 
+The edge WebSocket and legacy SSE tunnel randomize reconnect delays, capped at
+60 and 30 seconds respectively. A short connection does not reset the delay.
+Legacy SSE still probes for a relay instance change even when heartbeats are
+arriving, and applies the same retry policy on rollover.
+
 ## Configuration
 
 | Key (`herald:` in `~/.hermes/config.yaml`) | Default | Description |

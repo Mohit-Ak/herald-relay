@@ -19,9 +19,11 @@ import asyncio
 import codecs
 import json
 import logging
-import random
+import time
 
 import aiohttp
+
+from .reconnect import STABLE_OPEN_S, retry_delay, wait_to_retry
 
 logger = logging.getLogger("herald.edge")
 
@@ -57,6 +59,7 @@ class EdgeTunnel:
         self._inflight: dict[str, asyncio.Task] = {}
         self._stop = asyncio.Event()
         self.connected = asyncio.Event()
+        self._session_stable = False
 
     # ------------------------------------------------------------------ public
     async def run_forever(self) -> None:
@@ -65,21 +68,20 @@ class EdgeTunnel:
         async with aiohttp.ClientSession() as http:
             self._http = http
             while not self._stop.is_set():
+                self._session_stable = False
                 try:
                     await self._session(http)
-                    attempt = 0
-                except asyncio.CancelledError:
-                    raise
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("edge tunnel dropped: %s", exc)
-                self.connected.clear()
+                finally:
+                    self.connected.clear()
                 if self._stop.is_set():
                     break
+                if self._session_stable:
+                    attempt = 0
+                delay = retry_delay(attempt, first=2.0, cap=BACKOFF_MAX_S)
                 attempt += 1
-                # Full jitter: after an edge deploy every device reconnects at
-                # once; spreading them avoids a thundering herd.
-                delay = random.uniform(0, min(BACKOFF_MAX_S, 2 ** min(attempt, 6)))
-                await asyncio.sleep(delay)
+                await wait_to_retry(self._stop, delay)
 
     async def stop(self) -> None:
         """Stop reconnecting and cancel requests in flight."""
@@ -97,6 +99,7 @@ class EdgeTunnel:
             max_msg_size=0,
         ) as ws:
             logger.info("edge tunnel connected: %s", self.edge_url)
+            opened_at = time.monotonic()
             self.connected.set()
             self._ws = ws
             if self.on_connect:
@@ -108,6 +111,7 @@ class EdgeTunnel:
                     elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                         break
             finally:
+                self._session_stable = time.monotonic() - opened_at >= STABLE_OPEN_S
                 for t in list(self._inflight.values()):
                     t.cancel()
                 self._inflight.clear()
