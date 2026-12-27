@@ -60,7 +60,7 @@ _TAG = "herald-secure-entry/v1"
 _ID = re.compile(r"^[a-f0-9]{32}$")
 _ROUTE = re.compile(
     r"^(?:/p/(?P<profile>[A-Za-z0-9][A-Za-z0-9_.-]{0,63}))?/_herald/secure-entry"
-    r"(?:/(?P<rid>[a-f0-9]{32}))?/?$")
+    r"(?P<gemini>/gemini)?(?:/(?P<rid>[a-f0-9]{32}))?/?$")
 _KEY_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,55}(?:KEY|TOKEN|SECRET|PASSWORD|_PAT|_DSN)$")
 # Settings that decide who may reach or control this agent are never asked for.
 _KEY_RESERVED = re.compile(r"^(?:API_SERVER|HERALD|HERMES|GATEWAY)_")
@@ -204,7 +204,7 @@ def audit(home: Path, line: str) -> None:
 # ── the waiting side (herald-tunnel secret request) ─────────────────────
 
 def create_request(home: Path, kind: str, origin: str, username: str = "", label: str = "",
-                   *, now: float | None = None) -> tuple[dict, X25519PrivateKey]:
+                   *, now: float | None = None, purpose: str = "") -> tuple[dict, X25519PrivateKey]:
     """Write a signed pending request; returns (request, private key). The key is
     only ever in the caller's memory."""
     if kind not in KINDS:
@@ -227,7 +227,7 @@ def create_request(home: Path, kind: str, origin: str, username: str = "", label
     req["bridge_key"] = b64e(_pub_raw(ident))
     req["sig"] = b64e(ident.sign(transcript(req)))
     d = spool(home)
-    _write_private(d / f"{req['id']}.req.json", json.dumps(req).encode())
+    _write_private(d / f"{req['id']}.req.json", json.dumps({**req, "purpose": purpose}).encode())
     audit(home, f"request {req['id'][:8]} {kind} {origin}")
     return req, sk
 
@@ -329,7 +329,7 @@ def _err(status: int, code: str, message: str) -> tuple[int, dict]:
     return status, {"error": code, "message": message}
 
 
-def pending(home: Path, *, now: float | None = None, mark_seen: bool = False) -> list[dict]:
+def pending(home: Path, *, now: float | None = None, mark_seen: bool = False, purpose: str = "") -> list[dict]:
     """Live requests, newest first; expired ones are removed."""
     now = now if now is not None else time.time()
     d = spool(home)
@@ -347,7 +347,7 @@ def pending(home: Path, *, now: float | None = None, mark_seen: bool = False) ->
         if now >= float(req.get("expires_at") or 0):
             cleanup(home, rid)
             continue
-        if (d / f"{rid}.ans.json").exists():
+        if req.get("purpose", "") != purpose or (d / f"{rid}.ans.json").exists():
             continue
         if mark_seen and not (d / f"{rid}.seen").exists():
             try:
@@ -361,7 +361,7 @@ def pending(home: Path, *, now: float | None = None, mark_seen: bool = False) ->
 
 
 async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str,
-                 hermes_home: Path) -> tuple[int, dict]:
+                 hermes_home: Path, hermes_python=None) -> tuple[int, dict]:
     """List pending secure-entry requests, or accept the app's encrypted answer to one.
 
     Returns ``(status, json_body)``. Requires the profile's API key. Only
@@ -373,17 +373,29 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
     if m is None:
         return _err(404, "not_found", "Not found.")
     profile, rid = m.group("profile"), m.group("rid")
+    gemini = bool(m.group("gemini"))
     method = (method or "GET").upper()
-    if (rid and method != "POST") or (not rid and method != "GET"):
+    if (rid and method != "POST") or (not rid and method not in ({"GET", "POST"} if gemini else {"GET"})):
         return _err(405, "method_not_allowed", "Not allowed.")
     prefix = f"/p/{profile}" if profile else ""
     # Refuse before the body is even looked at.
     if not await local_screen._caller_owns(hermes_url.rstrip("/"), prefix, headers):
         return _err(401, "agent_key_required", "Send this agent's API key with the request.")
-    home = local_screen._home(Path(hermes_home), profile)
+    if gemini:
+        from . import local_ai
+        home = local_ai._home(Path(hermes_home), profile)
+    else:
+        home = local_screen._home(Path(hermes_home), profile)
     if home is None:
         return _err(404, "not_found", "We couldn't find that agent.")
 
+    if gemini and not rid:
+        from . import gemini_setup
+        if method == "GET":
+            return 200, gemini_setup.status(home)
+        if body not in (None, {}, "", "{}"):
+            return _err(422, "invalid_request", "No secret belongs in this request.")
+        return 200, gemini_setup.start(home, hermes_python)
     if not rid:
         return 200, {"requests": pending(home, mark_seen=True)}
 
@@ -394,7 +406,7 @@ async def handle(method: str, path: str, headers: dict, body, *, hermes_url: str
             body = None
     if not isinstance(body, dict):
         return _err(422, "invalid_request", "Send the encrypted answer.")
-    live = {r["id"]: r for r in pending(home)}
+    live = {r["id"]: r for r in pending(home, purpose="gemini" if gemini else "")}
     if rid not in live:
         return _err(410, "gone", "That request has ended. Ask your agent to try again.")
     if body.get("decline") is True:

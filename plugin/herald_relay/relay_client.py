@@ -442,7 +442,7 @@ class HeraldRelayClient:
             if secure_entry.matches(path):
                 return await secure_entry.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,
-                    hermes_home=tunnel_cli.HERMES_HOME)
+                    hermes_home=tunnel_cli.HERMES_HOME, hermes_python=tunnel_cli._hermes_command())
             if local_passwords.matches(path):
                 return await local_passwords.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,
