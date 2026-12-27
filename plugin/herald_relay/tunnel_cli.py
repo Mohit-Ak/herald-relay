@@ -631,7 +631,7 @@ def cmd_selfcheck(args: argparse.Namespace) -> int:
     from . import bridge_update  # noqa: PLC0415
     for mod in ("relay_client", "edge_tunnel", "local_screen", "local_passwords",
                 "local_bridge", "local_job_runs", "agent_info", "local_skills", "bridge_update", "plugin",
-                "migrate", "hermes_update", "secure_entry", "secure_entry_cli",
+                "migrate", "hermes_update", "secure_entry", "secure_entry_cli", "phone_tools",
                 "local_model_default", "model_default_helper", "onboard", "local_setup"):
         importlib.import_module(f"herald_relay.{mod}")
     import cryptography.hazmat.primitives.asymmetric.ed25519  # noqa: F401,PLC0415
@@ -982,6 +982,8 @@ def main() -> int:
 
     from .secure_entry_cli import add_parser as _secret_parser  # noqa: PLC0415
     _secret_parser(sub)
+    from .phone_tools import add_parser as _phone_parser  # noqa: PLC0415
+    _phone_parser(sub, HERMES_HOME)
 
     args = parser.parse_args()
     return args.func(args)
