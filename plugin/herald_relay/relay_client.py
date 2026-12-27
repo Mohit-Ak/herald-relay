@@ -29,7 +29,7 @@ from .event_classifier import (
     EventClassifier, DONE, QUESTION, MILESTONE, IGNORE,
 )
 from .push_triggers import PushTriggerPolicy
-from . import phone_tools, secure_entry
+from . import phone_tools, private_push, secure_entry
 
 logger = logging.getLogger(__name__)
 
@@ -448,6 +448,10 @@ class HeraldRelayClient:
                 return await phone_tools.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,
                     hermes_home=tunnel_cli.HERMES_HOME, command=tunnel_cli._self_exec())
+            if private_push.matches(path):
+                return await private_push.handle(
+                    method, path, headers or {}, body, hermes_url=self.local_hermes_url,
+                    hermes_home=tunnel_cli.HERMES_HOME)
             if secure_entry.matches(path):
                 return await secure_entry.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,

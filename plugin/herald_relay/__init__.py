@@ -8,9 +8,9 @@ def is_local_door(path: str) -> bool:
     One list for both transports (SSE forward and the edge socket), so a new
     door can't be wired into one and silently missed in the other.
     """
-    from herald_relay import phone_tools, secure_entry  # noqa: PLC0415
+    from herald_relay import phone_tools, private_push, secure_entry  # noqa: PLC0415
 
-    if secure_entry.matches(path) or phone_tools.matches(path):
+    if any(m.matches(path) for m in (secure_entry, phone_tools, private_push)):
         return True
 
     from herald_relay import (  # noqa: PLC0415
