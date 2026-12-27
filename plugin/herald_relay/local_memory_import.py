@@ -7,8 +7,12 @@ import binascii
 import json
 import re
 import secrets
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
+
+import aiohttp
 
 from . import import_sources as sources
 from . import local_memory, local_screen
@@ -32,6 +36,38 @@ class Pending:
 
 _uploads: dict[str, Pending] = {}
 _reviews: dict[str, Pending] = {}
+_policy: tuple[str, float, bool] = ("", 0, False)
+_policy_lock = asyncio.Lock()
+
+
+async def _rollout_enabled(relay_url: str) -> bool:
+    # Stock pairing uses one HTTPS origin for the API and relay. No owner
+    # credentials, upload tokens, or import material leave in this lookup.
+    global _policy
+    async with _policy_lock:
+        now = time.monotonic()
+        if _policy[0] == relay_url and now < _policy[1]:
+            return _policy[2]
+        try:
+            relay = urlsplit(relay_url)
+            if relay.scheme != "https" or not relay.hostname or relay.username is not None:
+                return False
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4), auto_decompress=False) as session:
+                async with session.get(f"https://{relay.netloc}/version", allow_redirects=False,
+                                       headers={"Accept-Encoding": "identity"}) as response:
+                    raw = bytearray()
+                    if response.status == 200 and not response.headers.get("Content-Encoding"):
+                        async for chunk in response.content.iter_chunked(1024):
+                            raw.extend(chunk)
+                            if len(raw) > 16384:
+                                raw.clear()
+                                break
+                    value = json.loads(raw) if raw else None
+                    enabled = isinstance(value, dict) and value.get("memory_import_enabled") is True
+        except (aiohttp.ClientError, asyncio.TimeoutError, asyncio.IncompleteReadError, ValueError):
+            enabled = False
+        _policy = (relay_url, now + 30, enabled)
+        return enabled
 
 
 def matches(path: str) -> bool:
@@ -87,7 +123,7 @@ async def _preview(texts, owner):
     return 200, result
 
 
-async def handle(method, path, headers, body, *, hermes_url, hermes_home, hermes_python):
+async def handle(method, path, headers, body, *, hermes_url, hermes_home, hermes_python, relay_url):
     match = _ROUTE.fullmatch(path.split("?", 1)[0])
     if match is None:
         return _error("not_found", 404)
@@ -96,17 +132,19 @@ async def handle(method, path, headers, body, *, hermes_url, hermes_home, hermes
     if not await local_screen._caller_owns(hermes_url.rstrip("/"), prefix, headers):
         return _error("agent_key_required", 401)
     home = local_screen._home(Path(hermes_home), profile)
-    if home is None:
+    if home is None or home.is_symlink() or (profile and home.parent.is_symlink()):
         return _error("not_found", 404)
     argv = local_screen.argv_of(hermes_python)
     if not argv:
         return _error("not_found", 404)
-    owner = str(home)
+    owner = str(home.resolve())
     if method == "GET":
+        if not await _rollout_enabled(relay_url):
+            return _error("not_found", 404)
         res = await local_memory._run(argv, home, {"op": "import_status"}, 30)
         if not res.get("supported"):
             return _error("not_found", 404)
-        return 200, {"version": 1, "sources": sources.available_sources(Path.home()),
+        return 200, {"version": 1, "sources": await asyncio.to_thread(sources.available_sources, Path.home()),
                      "maxZip": sources.MAX_ZIP, "maxChunk": CHUNK}
     if method != "POST":
         return _error("method_not_allowed", 405)
@@ -125,6 +163,12 @@ async def handle(method, path, headers, body, *, hermes_url, hermes_home, hermes
             if _find(store, token, owner) is not None:
                 _forget(store, token)
         return 200, {"ok": True}
+    if not await _rollout_enabled(relay_url):
+        if _find(_uploads, token, owner) is not None:
+            _forget(_uploads, token)
+        if _find(_reviews, token, owner) is not None:
+            _forget(_reviews, token)
+        return _error("not_found", 404)
     if op == "begin":
         size = body.get("size")
         if type(size) is not int or not 0 < size <= sources.MAX_ZIP:
@@ -161,7 +205,7 @@ async def handle(method, path, headers, body, *, hermes_url, hermes_home, hermes
         text = body.get("text")
         if not isinstance(text, str) or len(text) > sources.MAX_TEXT:
             return _error("too_large", 413)
-        return await _preview(lambda: [text], owner)
+        return await _preview(lambda: sources.pasted_summary(text), owner)
     if op == "local":
         name = body.get("source")
         if not isinstance(name, str) or name not in sources.LOCAL_SOURCES:

@@ -160,7 +160,10 @@ days. Move a file out of the inbox if it needs to be kept longer.
 The app checks `/version` (`HERALD_MEMORY_IMPORT_ENABLED=1`, off by default),
 then quietly probes `GET [/p/<profile>]/_herald/memory-import`. This profile-keyed
 Bridge door works over both relay transports; a 404 means that the row stays
-hidden. The feature flag controls app availability, not authentication.
+hidden. Bridge also checks the flag on that same HTTPS origin (cached up
+to 30 seconds), and fails closed if the policy is unavailable. Custom relay
+origins must serve the same public `/version` policy. Profile-key
+authentication is still required independently of the flag.
 
 The phone sends pasted text or bounded ZIP chunks straight to that Bridge
 route via the paired relay. The relay forwards them; the Herald application

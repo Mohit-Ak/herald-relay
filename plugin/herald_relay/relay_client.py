@@ -379,7 +379,8 @@ class HeraldRelayClient:
             if local_memory_import.matches(path):
                 return await local_memory_import.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,
-                    hermes_home=tunnel_cli.HERMES_HOME, hermes_python=tunnel_cli._hermes_command())
+                    hermes_home=tunnel_cli.HERMES_HOME, hermes_python=tunnel_cli._hermes_command(),
+                    relay_url=self.relay_url)
             if local_ai.matches(path):
                 return await local_ai.handle(
                     method, path, headers or {}, body, hermes_url=self.local_hermes_url,

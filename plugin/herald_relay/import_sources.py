@@ -10,6 +10,7 @@ import sqlite3
 import stat
 import unicodedata
 import zipfile
+import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -70,6 +71,16 @@ def safe_fact(value: str) -> bool:
             and all(c.isalpha() or c.isdecimal() or c in " ,.'’-" for c in text)
             and not _SENSITIVE.search(text) and not _INSTRUCTION.search(text)
             and not re.search(r"\b\w{20,}\b", text))
+
+
+def pasted_summary(text: str) -> list[str]:
+    # Assistant summaries are often copied from one plain-text fence.
+    # Unwrap only that container; candidate lines still use the same filters.
+    lines = text.strip().splitlines()
+    if len(lines) >= 2 and re.fullmatch(r"```(?:text|plaintext|markdown|md)?", lines[0], re.I) and lines[-1] == "```":
+        lines = lines[1:-1]
+    return ["\n".join(re.sub(r"^\s*\[(?:\d{4}-\d{2}-\d{2}|unknown)\]\s*[-–]\s*", "", line, flags=re.I)
+                      for line in lines)]
 
 
 def candidates(texts) -> dict:
@@ -189,6 +200,7 @@ def export_texts(blob: bytes):
                 if (not name or len(path) > MAX_DEPTH or any(part in {"", ".", ".."} for part in path)
                         or any(c in name for c in "\\:\x00") or kind not in {0, stat.S_IFREG, stat.S_IFDIR}
                         or item.flag_bits & 1 or name.casefold() in seen
+                        or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                         or path[-1].lower().endswith((".zip", ".tgz", ".tar", ".7z", ".rar", ".gz"))):
                     raise InvalidImport("invalid_zip")
                 seen.add(name.casefold())
@@ -219,7 +231,7 @@ def export_texts(blob: bytes):
     except InvalidImport:
         raise
     except (zipfile.BadZipFile, ValueError, NotImplementedError, OverflowError, RecursionError, RuntimeError,
-            EOFError, OSError) as exc:
+            EOFError, OSError, zlib.error) as exc:
         raise InvalidImport("invalid_zip") from exc
 
 
