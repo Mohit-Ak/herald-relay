@@ -19,7 +19,8 @@ def status() -> dict:
         model = ''
     slug = str(model or '').lower()
     provider = ('openai' if 'codex' in slug else
-                'anthropic' if 'claude' in slug or slug == 'anthropic' else 'other')
+                'anthropic' if 'claude' in slug or slug == 'anthropic' else
+                'gemini' if slug == 'gemini' else 'other')
     state, label, expiry = 'missing', None, None
     if provider == 'openai':
         try:
@@ -45,6 +46,15 @@ def status() -> dict:
                     state = 'expired'
             if state == 'missing' and entry is not None:
                 state = 'expired'
+        except Exception:
+            state = 'error'
+    elif provider == 'gemini':
+        try:
+            from agent.secret_scope import load_env_file
+            from hermes_cli.config import get_env_path
+            env = load_env_file(get_env_path())
+            if env.get('GOOGLE_API_KEY') or env.get('GEMINI_API_KEY'):
+                state, label = 'connected', 'Gemini API key'
         except Exception:
             state = 'error'
     elif provider == 'anthropic' and 'claude' in slug:

@@ -29,6 +29,14 @@ router = APIRouter(prefix="/hermes", tags=["hermes-proxy"])
 SSE_PATHS = {"/v1/runs", "/v1/chat/completions"}
 _AI_PAGE = re.compile(r"^(?:/p/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})?/_herald/ai/page(?:/(?:redeem|state|start|code))?/?$")
 
+_GEMINI_ENTRY = re.compile(
+    r"^(?:/p/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})?/_herald/secure-entry/gemini(?:/[a-f0-9]{32})?/?$")
+
+
+def _google_entry_allowed(path: str) -> bool:
+    return not _GEMINI_ENTRY.fullmatch(path.split("?", 1)[0]) or os.getenv("HERALD_ENABLE_GEMINI_KEY") == "1"
+
+
 def _ai_browser_path(method: str, path: str) -> bool:
     """The sole keyless exception. The machine validates a one-use ticket and cookie."""
     action = path.split("?", 1)[0]
@@ -175,12 +183,14 @@ def _local_answer(method: str, path: str, status: int, body):
                 h['Content-Security-Policy'] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"
                 return Response(content=page, media_type='text/html', status_code=status, headers=h)
             return Response(content=json.dumps(body), media_type='application/json', status_code=status, headers=h)
-    safe = {'Cache-Control': 'no-store'} if '/_herald/ai/' in path else None
+    safe = {'Cache-Control': 'no-store'} if '/_herald/ai/' in path or _GEMINI_ENTRY.fullmatch(path.split('?', 1)[0]) else None
     return Response(content=json.dumps(body), media_type='application/json', status_code=status,
                     headers=safe)
 
 async def _proxy(token: str, method: str, path: str, body=None, headers: dict | None = None):
     """Single request/response round-trip over whichever transport is live."""
+    if not _google_entry_allowed(path):
+        raise HTTPException(404, detail={"error": "not_found"})
     if tunnel_mod.is_plugin_connected(token):
         try:
             wire_body = body.decode('utf-8', 'strict') if isinstance(body, bytes) else body

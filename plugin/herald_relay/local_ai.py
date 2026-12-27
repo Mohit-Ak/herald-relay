@@ -164,9 +164,9 @@ async def _status(home: Path, hermes_python) -> dict:
 
 def mark_auth_failure(home: Path, reason: str) -> bool:
     """Called only with a provider-auth failure, not quota/plan limits."""
-    if not re.search(r"(?i)(?:\b(?:401|403|invalid_grant|expired.token|unauthorized)\b|authentication.failed|invalid.api.key)", reason[:1000]):
+    if not re.search(r"(?i)(?:\b(?:401|403|invalid_grant|expired.token|unauthorized)\b|authentication.failed|invalid.api.key|api_key_invalid|api key not valid)", reason[:1000]):
         return False
-    if not re.search(r"(?i)(?:anthropic|claude|openai|chatgpt|codex|provider|model|api.key|invalid_grant|expired.token)", reason[:1000]):
+    if not re.search(r"(?i)(?:anthropic|claude|openai|chatgpt|codex|gemini|google|provider|model|api.key|invalid_grant|expired.token)", reason[:1000]):
         return False
     if re.search(r"(?i)(?:quota|rate.limit|usage.limit|credit|insufficient)", reason[:1000]):
         return False
