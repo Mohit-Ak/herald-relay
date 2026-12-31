@@ -273,3 +273,22 @@ def test_bulk_is_all_or_nothing(tmp_path, monkeypatch):
     assert state['tools'] == {'terminal', 'spotify'}
     with pytest.raises(ValueError):
         helper.run({'op': 'bulk', 'profile': 'default', 'kind': 'toolset', 'names': ['nope'], 'enabled': True})
+
+
+def test_a_profiles_own_bridge_serves_that_profile(tmp_path, monkeypatch):
+    """A profile with its own gateway has its own Bridge: HERMES_HOME is the profile."""
+    helper, _ = _fake_hermes(monkeypatch, tmp_path)
+    home = tmp_path / 'profiles' / 'velvet'
+    home.mkdir(parents=True)
+    monkeypatch.setenv('HERMES_HOME', str(home))
+    got = helper.run({'op': 'get', 'profile': 'default'})
+    assert (got['profile'], got['name'], got['can_delete']) == ('default', 'velvet', False)
+    with pytest.raises(ValueError):
+        helper.run({'op': 'delete', 'profile': 'default', 'acknowledge_unmanaged': True})
+    assert home.is_dir()
+    # Any other directory is still refused.
+    other = tmp_path / 'elsewhere'
+    other.mkdir()
+    monkeypatch.setenv('HERMES_HOME', str(other))
+    with pytest.raises(ValueError):
+        helper.run({'op': 'get', 'profile': 'default'})
