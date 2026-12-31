@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - A worked extension example with a test (`examples/hello_door`).
 - Docstrings on every module and every public function and class in `backend/` and `plugin/`.
 
+### Fixed
+- Agent settings no longer fail when a Hermes profile runs its own gateway and its own Bridge.
+
 ### Removed
 - `PLAN.md`, an early planning document that no longer matched the code.
 - `website/firebase-debug.log`, a debug log committed by mistake.

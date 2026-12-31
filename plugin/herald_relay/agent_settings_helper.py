@@ -164,8 +164,11 @@ def _profile_meta():
 def _root() -> Path:
     from hermes_constants import get_default_hermes_root
     root = Path(os.environ['HERMES_HOME']).resolve()
-    if root != get_default_hermes_root().resolve():
-        raise ValueError('The Bridge must use the default Hermes home.')
+    default = get_default_hermes_root().resolve()
+    # A profile with its own gateway has its own Bridge. That Bridge's
+    # "default" agent is the profile itself.
+    if root != default and root.parent != default / 'profiles':
+        raise ValueError('The Bridge must use a Hermes home or one of its profiles.')
     return root
 
 
@@ -232,7 +235,8 @@ def run(job: dict) -> dict:
         toolsets = _get_effective_configurable_toolsets()
         return {
             'supported': True, 'profile': profile,
-            'name': next((line[2:].strip() for line in soul.splitlines() if line.startswith('# ')), profile),
+            'name': next((line[2:].strip() for line in soul.splitlines() if line.startswith('# ')),
+                         home.name if home.parent.name == 'profiles' else profile),
             'soul': soul,
             'created_by_herald': (home / MARKER).is_file() if profile != 'default' else False,
             'can_delete': profile != 'default',
