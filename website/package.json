@@ -26,7 +26,7 @@
     "@docusaurus/tsconfig": "3.10.2",
     "@docusaurus/types": "3.10.2",
     "typescript": "~5.5.4",
-    "webpack": "5.114.1"
+    "webpack": "5.114.5"
   },
   "browserslist": {
     "production": [
